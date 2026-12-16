@@ -1,0 +1,10 @@
+catboost==1.2.10
+duckdb==1.4.4
+h3==4.5.1
+joblib==1.5.2
+matplotlib==3.10.9
+numpy==2.4.6
+pandas==2.3.3
+scikit-learn==1.7.2
+scipy==1.17.1
+shapely==2.1.2

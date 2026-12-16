@@ -1,0 +1,283 @@
+"""CatBoost, сравнение с Ridge и исследование ошибок в Мадриде.
+
+Запуск — py build_madrid_h3_stage4.py. Помимо зависимостей третьего этапа,
+нужен CatBoost 1.2.10. Карта строится скриптом plot_madrid_stage4_errors.py.
+
+Пайплайн повторяет разбиения третьего этапа, включая маскирование истории.
+Сохраненные модели Ridge проверяются на тех же тестовых строках. Во всех
+экспериментах CatBoost имеет одну конфигурацию и обучается на train.
+Тестовые прогнозы используются для расчёта метрик и диагностики ошибок.
+"""
+
+import csv
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+import zipfile
+
+from catboost import CatBoostRegressor, Pool
+import duckdb
+import h3
+import joblib
+import numpy as np
+from shapely.geometry import Point, Polygon, shape
+from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
+
+import build_madrid_h3_stage2 as s2
+import build_madrid_h3_stage3 as s3
+
+
+DISTRICTS_FILENAME = "madrid_district_boundaries.geojson"
+METRICS_FILENAME = "madrid_stage4_model_metrics_2024Q2.csv"
+IMPORTANCE_FILENAME = "madrid_stage4_catboost_importance_2024Q2.csv"
+ERRORS_FILENAME = "madrid_stage4_errors_h3_8_2024Q2.csv"
+MODELS_FILENAME = "madrid_stage4_catboost_models_2024Q2.zip"
+SPATIAL_LAGS = ("intensity_h3_ring1_lag_1h", "intensity_h3_ring2_lag_1h")
+TEMPORAL_LAGS = (
+    *(f"intensity_lag_{lag}h" for lag in s2.LAG_HOURS),
+    *(f"intensity_{stat}_prev_{hours}h" for hours in s2.WINDOW_HOURS for stat in ("mean", "std")),
+)
+VARIANTS = {
+    "full": s3.FEATURES,
+    "without_spatial_lags": tuple(feature for feature in s3.FEATURES if feature not in SPATIAL_LAGS),
+    "without_all_lags": tuple(
+        feature for feature in s3.FEATURES if feature not in SPATIAL_LAGS + TEMPORAL_LAGS
+    ),
+}
+THREADS = min(os.cpu_count() or 1, 6)
+CATBOOST_PARAMS = {
+    "iterations": 240,
+    "depth": 6,
+    "learning_rate": 0.12,
+    "l2_leaf_reg": 3.0,
+    "border_count": 64,
+    "loss_function": "RMSE",
+    "boosting_type": "Plain",
+    "bootstrap_type": "Bernoulli",
+    "subsample": 0.85,
+    "task_type": "CPU",
+    "thread_count": THREADS,
+    "random_seed": s3.RANDOM_SEED,
+    "use_best_model": False,
+    "allow_writing_files": False,
+    "verbose": False,
+}
+
+
+def load_districts(path):
+    features = json.loads(path.read_text(encoding="utf-8-sig"))["features"]
+    return {
+        row["properties"]["COD_DIS_TX"]: (row["properties"]["NOMBRE"], shape(row["geometry"]))
+        for row in features
+    }
+
+
+def district_for_cell(cell, districts):
+    latitude, longitude = h3.cell_to_latlng(cell)
+    point = Point(longitude, latitude)
+    for code, (name, polygon) in districts.items():
+        if polygon.covers(point):
+            return code, name
+    cell_polygon = Polygon([(lon, lat) for lat, lon in h3.cell_to_boundary(cell)])
+    area, code, name = max(
+        (polygon.intersection(cell_polygon).area, code, name)
+        for code, (name, polygon) in districts.items()
+    )
+    return (code, name) if area > 0 else ("", "")
+
+
+def metrics(split, model, variant, train_rows, target, prediction, features):
+    return {
+        "split": split, "model": model, "variant": variant,
+        "train_rows": train_rows, "test_rows": len(target), "feature_count": len(features),
+        "rmse_veh_h": float(root_mean_squared_error(target, prediction)),
+        "mae_veh_h": float(mean_absolute_error(target, prediction)),
+        "r2": float(r2_score(target, prediction, force_finite=False)),
+    }
+
+
+def train_catboost(x_train, y_train, x_test, features):
+    indices = [s3.FEATURES.index(feature) for feature in features]
+    train = np.asfortranarray(x_train[:, indices], dtype=np.float32)
+    test = np.asfortranarray(x_test[:, indices], dtype=np.float32)
+    pool = Pool(train, label=y_train, feature_names=list(features), thread_count=THREADS)
+    model = CatBoostRegressor(**CATBOOST_PARAMS)
+    model.fit(pool)
+    return model, model.predict(test, thread_count=THREADS)
+
+
+def optional_error_stats(errors, selector):
+    if not selector.any():
+        return None, None
+    selected_errors = errors[selector]
+    return float(np.mean(np.abs(selected_errors))), float(np.mean(selected_errors))
+
+
+def cell_errors(split, test_cells, target, ridge, catboost, lag_previous, districts):
+    results = []
+    for cell in np.unique(test_cells):
+        indexes = test_cells == cell
+        y = target[indexes]
+        r = ridge[indexes] - y
+        cb = catboost[indexes] - y
+        abs_cb = np.abs(cb)
+        p90 = np.quantile(y, 0.90)
+        peak = y >= p90
+        peak_mae, peak_bias = optional_error_stats(cb, peak)
+        rest_mae, _ = optional_error_stats(cb, ~peak)
+
+        lag = lag_previous[indexes]
+        change = np.abs(y - lag)
+        observed_change = np.isfinite(change)
+        if observed_change.sum() >= 10:
+            large_change = observed_change & (change >= np.quantile(change[observed_change], 0.90))
+            change_mae, _ = optional_error_stats(cb, large_change)
+            other_change_mae, _ = optional_error_stats(cb, observed_change & ~large_change)
+        else:
+            change_mae = other_change_mae = None
+
+        code, name = district_for_cell(cell, districts)
+        latitude, longitude = h3.cell_to_latlng(cell)
+        results.append({
+            "split": split,
+            "h3_cell": cell,
+            "district_code": code,
+            "district": name,
+            "center_latitude": round(latitude, 8),
+            "center_longitude": round(longitude, 8),
+            "test_hours": len(y),
+            "mean_observed_veh_h": float(y.mean()),
+            "std_observed_veh_h": float(y.std()),
+            "ridge_mae_veh_h": float(np.mean(np.abs(r))),
+            "ridge_rmse_veh_h": float(np.sqrt(np.mean(r**2))),
+            "ridge_bias_veh_h": float(r.mean()),
+            "catboost_mae_veh_h": float(abs_cb.mean()),
+            "catboost_rmse_veh_h": float(np.sqrt(np.mean(cb**2))),
+            "catboost_bias_veh_h": float(cb.mean()),
+            "catboost_p90_absolute_error_veh_h": float(np.quantile(abs_cb, 0.90)),
+            "peak_observed_threshold_veh_h": float(p90),
+            "peak_hours": int(peak.sum()),
+            "catboost_mae_peak_hours_veh_h": peak_mae,
+            "catboost_bias_peak_hours_veh_h": peak_bias,
+            "catboost_mae_other_hours_veh_h": rest_mae,
+            "catboost_mae_largest_changes_veh_h": change_mae,
+            "catboost_mae_other_changes_veh_h": other_change_mae,
+        })
+    return results
+
+
+def evaluate_split(db, root, scratch, split, saved, districts):
+    s2.load_hourly_grid(db, root / s2.INPUT_FILENAME)
+    test_cells, buffer_cells = (
+        s3.carabanchel_cells(db, root / s3.BOUNDARY_FILENAME)
+        if split == "spatial_carabanchel" else ([], [])
+    )
+    if test_cells != saved["test_cells"] or buffer_cells != saved["buffer_cells"]:
+        raise ValueError(f"{split}: test or buffer cells differ from stage 3.")
+    s3.assign_split(db, split, test_cells, buffer_cells)
+    s2.build_features(db)
+    x_train, y_train = s3.model_rows(db, "train")
+    x_test, y_test = s3.model_rows(db, "test")
+    test_keys = np.array([cell for (cell,) in db.execute("""
+        SELECT h3_cell FROM evaluation_rows WHERE role = 'test' ORDER BY row_id
+    """).fetchall()])
+
+    reference = saved["metrics"]
+    if len(test_keys) != len(y_test) or (len(y_train), len(y_test)) != (
+        reference["train_rows"], reference["test_rows"]
+    ):
+        raise ValueError(f"{split}: the number of train or test rows differs from stage 3.")
+    ridge_prediction = saved["pipeline"].predict(x_test)
+    ridge_metrics = metrics(split, "ridge", "full", len(y_train), y_test, ridge_prediction, s3.FEATURES)
+    for name in ("rmse_veh_h", "mae_veh_h", "r2"):
+        if not math.isclose(ridge_metrics[name], reference[name], rel_tol=1e-10, abs_tol=1e-10):
+            raise ValueError(f"{split}: Ridge evaluation differs from stage 3 on {name}.")
+    print(json.dumps(ridge_metrics), flush=True)
+
+    measurements = [ridge_metrics]
+    importance = []
+    errors = []
+    model_path = scratch / f"catboost_{split}.cbm"
+    for variant, features in VARIANTS.items():
+        print(f"Training CatBoost / {split} / {variant}", flush=True)
+        model, prediction = train_catboost(x_train, y_train, x_test, features)
+        result = metrics(split, "catboost", variant, len(y_train), y_test, prediction, features)
+        print(json.dumps(result), flush=True)
+        measurements.append(result)
+        if variant == "full":
+            model.save_model(str(model_path))
+            weights = model.get_feature_importance(type="PredictionValuesChange")
+            ranked = sorted(zip(features, weights), key=lambda item: (-item[1], item[0]))
+            importance = [
+                {"split": split, "rank": rank, "feature": feature, "importance_pct": float(weight)}
+                for rank, (feature, weight) in enumerate(ranked, start=1)
+            ]
+            errors = cell_errors(
+                split, test_keys, y_test, ridge_prediction, prediction,
+                x_test[:, s3.FEATURES.index("intensity_lag_1h")], districts
+            )
+    return measurements, importance, errors, model_path
+
+
+def write_rows(path, rows):
+    with path.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main():
+    root = Path(__file__).resolve().parent
+    districts = load_districts(root / DISTRICTS_FILENAME)
+    ridge_bundle = joblib.load(root / s3.MODELS_FILENAME)
+    if (
+        tuple(ridge_bundle["features"]) != s3.FEATURES
+        or ridge_bundle["target"] != s3.TARGET
+        or ridge_bundle["random_seed"] != s3.RANDOM_SEED
+        or ridge_bundle["random_test_fraction"] != s3.TEST_FRACTION
+        or ridge_bundle["chronological_cutoff"] != s3.CHRONOLOGICAL_CUTOFF
+    ):
+        raise ValueError("The saved Ridge models use a different stage 3 protocol.")
+
+    all_metrics, all_importance, all_errors, all_models = [], [], [], []
+    with tempfile.TemporaryDirectory(prefix="madrid-stage4-") as workdir:
+        scratch = Path(workdir)
+        for split in s3.SPLITS:
+            print(f"Preparing {split}", flush=True)
+            with duckdb.connect(config={
+                "threads": THREADS, "memory_limit": "2GB",
+                "temp_directory": str(scratch / f"duckdb-{split}"),
+            }) as db:
+                measurements, importance, errors, model_path = evaluate_split(
+                    db, root, scratch, split, ridge_bundle["splits"][split], districts
+                )
+            all_metrics.extend(measurements)
+            all_importance.extend(importance)
+            all_errors.extend(errors)
+            all_models.append(model_path)
+
+        with tempfile.TemporaryDirectory(dir=root, prefix="madrid-comparison-") as output_dir:
+            out = Path(output_dir)
+            write_rows(out / METRICS_FILENAME, all_metrics)
+            write_rows(out / IMPORTANCE_FILENAME, all_importance)
+            write_rows(out / ERRORS_FILENAME, all_errors)
+            with zipfile.ZipFile(out / MODELS_FILENAME, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for model_path in all_models:
+                    archive.write(model_path, arcname=model_path.name)
+                archive.writestr("metadata.json", json.dumps({
+                    "features": s3.FEATURES, "target": s3.TARGET,
+                    "catboost_parameters": CATBOOST_PARAMS,
+                    "splits": s3.SPLITS, "chronological_cutoff": s3.CHRONOLOGICAL_CUTOFF,
+                    "random_seed": s3.RANDOM_SEED, "random_test_fraction": s3.TEST_FRACTION,
+                    "spatial_test_cells": ridge_bundle["splits"]["spatial_carabanchel"]["test_cells"],
+                    "spatial_buffer_cells": ridge_bundle["splits"]["spatial_carabanchel"]["buffer_cells"],
+                }, ensure_ascii=False, indent=2))
+            for name in (METRICS_FILENAME, IMPORTANCE_FILENAME, ERRORS_FILENAME, MODELS_FILENAME):
+                (out / name).replace(root / name)
+                print(root / name, flush=True)
+
+
+if __name__ == "__main__":
+    main()

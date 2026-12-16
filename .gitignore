@@ -1,0 +1,14 @@
+/.venv/
+__pycache__/
+*.py[cod]
+/madrid_traffic_measurements_2024-*.zip
+/madrid_traffic_sensor_locations_2024-*.csv
+/madrid_h3_8_hourly_2024Q2.csv
+/madrid_h3_8_hourly_features_2024Q2.csv
+/madrid-download-*/
+/madrid-grid-*/
+/madrid-features-*/
+/madrid-validation-*/
+/madrid-comparison-*/
+/madrid-report-assets-*/
+/madrid-map-*/
