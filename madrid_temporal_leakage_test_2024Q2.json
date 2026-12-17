@@ -7,8 +7,6 @@
   "grid_cells": 292,
   "grid_hours": 2184,
   "compared_feature_columns": [
-    "h3_cell",
-    "hour_start_madrid",
     "cell_latitude",
     "cell_longitude",
     "distance_to_puerta_del_sol_m",
@@ -35,11 +33,11 @@
     "intensity_h3_ring1_lag_1h",
     "intensity_h3_ring2_lag_1h"
   ],
-  "compared_feature_count": 27,
+  "compared_feature_count": 25,
   "rows_at_or_before_cutoff": 511876,
   "mismatched_rows_at_or_before_cutoff": 0,
   "rows_after_cutoff": 125852,
-  "mismatched_rows_after_cutoff": 251704,
+  "mismatched_rows_after_cutoff": 125852,
   "features_at_or_before_cutoff_identical": true,
   "perturbation_changed_future_features": true,
   "passed": true

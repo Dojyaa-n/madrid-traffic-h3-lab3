@@ -36,7 +36,7 @@ OUTPUT_FILENAME = "madrid_h3_8_hourly_2024Q2.csv"
 POINTS_FILENAME = "madrid_distance_reference_points.csv"
 
 
-def load_sensor_cells(path):
+def load_sensor_coordinates(path):
     sensors = {}
     with path.open(encoding="utf-8-sig", newline="") as file:
         for record in csv.DictReader(file, delimiter=";"):
@@ -45,22 +45,26 @@ def load_sensor_cells(path):
                 raise ValueError(f"{path.name}: repeated sensor ID {sensor_id}")
             latitude = float(record["latitud"])
             longitude = float(record["longitud"])
-            sensors[sensor_id] = h3.latlng_to_cell(latitude, longitude, H3_RESOLUTION)
+            sensors[sensor_id] = (latitude, longitude)
     if not sensors:
         raise ValueError(f"{path.name}: no sensor locations")
     return sensors
 
 
+def sensor_coordinates_for_month(root, start):
+    coordinates = {}
+    for month in MONTH_BOUNDARIES[:-1]:
+        path = root / f"madrid_traffic_sensor_locations_{month:%Y-%m}.csv"
+        current = load_sensor_coordinates(path)
+        coordinates.update(current)
+        if month == start:
+            return coordinates, current.keys()
+    raise ValueError(f"Unsupported measurement month {start:%Y-%m}")
+
+
 def aggregate_month(db, root, scratch, start, stop):
     month = start.strftime("%Y-%m")
-    current_sensors = load_sensor_cells(root / f"madrid_traffic_sensor_locations_{month}.csv")
-    sensors = {}
-    for previous_month in MONTH_BOUNDARIES[:-1]:
-        if previous_month >= start:
-            break
-        previous_path = root / f"madrid_traffic_sensor_locations_{previous_month:%Y-%m}.csv"
-        sensors.update(load_sensor_cells(previous_path))
-    sensors.update(current_sensors)
+    sensors, current_sensors = sensor_coordinates_for_month(root, start)
     archive_path = root / f"madrid_traffic_measurements_{month}.zip"
     with zipfile.ZipFile(archive_path) as archive:
         members = [name for name in archive.namelist() if name.lower().endswith(".csv")]
@@ -78,7 +82,10 @@ def aggregate_month(db, root, scratch, start, stop):
     """)
     db.executemany(
         "INSERT INTO sensor_locations VALUES (?, ?, ?)",
-        [(sensor_id, cell, sensor_id not in current_sensors) for sensor_id, cell in sensors.items()],
+        [
+            (sensor_id, h3.latlng_to_cell(*point, H3_RESOLUTION), sensor_id not in current_sensors)
+            for sensor_id, point in sensors.items()
+        ],
     )
     db.execute(
         """
@@ -98,7 +105,7 @@ def aggregate_month(db, root, scratch, start, stop):
             GROUP BY id, fecha
         )
         SELECT s.h3_cell, i.sensor_id, date_trunc('hour', i.fecha) AS hour_start,
-               avg(i.interval_rate) AS sensor_rate, count(*) AS interval_count,
+               avg(i.interval_rate::DECIMAL(20, 12)) AS sensor_rate, count(*) AS interval_count,
                sum(i.source_rows) AS source_rows, s.from_previous_month
         FROM sensor_intervals i
         LEFT JOIN sensor_locations s USING (sensor_id)
@@ -120,7 +127,7 @@ def aggregate_month(db, root, scratch, start, stop):
 
     db.execute("""
         INSERT INTO cell_hours
-        SELECT h3_cell, hour_start, avg(sensor_rate), count(*), sum(interval_count)
+        SELECT h3_cell, hour_start, avg(sensor_rate::DECIMAL(20, 12)), count(*), sum(interval_count)
         FROM sensor_hours
         WHERE h3_cell IS NOT NULL
         GROUP BY h3_cell, hour_start

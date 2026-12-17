@@ -14,10 +14,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urljoin
 
 
 README_FILENAME = "README.md"
 OUTPUT_PDF = Path("output") / "pdf" / "madrid_traffic_lab3.pdf"
+REPOSITORY_FILES = "https://github.com/Dojyaa-n/madrid-traffic-h3-lab3/blob/main/"
 
 
 def browser_candidates():
@@ -83,6 +85,7 @@ def inline_markdown(text, references):
         return key
 
     text = html.escape(text, quote=False)
+    text = re.sub(r"(?<=\d) (?=\d{3}\b)", "\u202f", text)
     text = re.sub(
         r"`([^`]+)`",
         lambda match: stash(f"<code>{match.group(1)}</code>"),
@@ -99,7 +102,7 @@ def inline_markdown(text, references):
 
     def inline_link(match):
         label, url = match.group(1), match.group(2)
-        href = html.escape(html.unescape(url), quote=True)
+        href = html.escape(urljoin(REPOSITORY_FILES, html.unescape(url)), quote=True)
         return stash(f'<a href="{href}">{label}</a>')
 
     text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", inline_link, text)
@@ -257,12 +260,12 @@ def convert_markdown(text):
 
 
 STYLE = """
-@page { size: A4; margin: 17mm 15mm 18mm 15mm; }
+@page { size: A4; margin: 14mm 15mm; }
 * { box-sizing: border-box; }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body {
   margin: 0; color: #1b2a38; font-family: "Segoe UI", "DejaVu Sans", Arial, sans-serif;
-  font-size: 10pt; line-height: 1.46;
+  font-size: 10pt; line-height: 1.42;
 }
 h1 { font-size: 23pt; line-height: 1.16; color: #152c42; margin: 0 0 8pt; }
 h2 {
@@ -271,8 +274,9 @@ h2 {
 }
 h3 { font-size: 11.5pt; color: #1f3c57; margin: 13pt 0 5pt; break-after: avoid; }
 p { margin: 5pt 0 7pt; text-align: justify; }
+p:has(+ table) { break-after: avoid; }
 ul { margin: 5pt 0 8pt; padding-left: 18pt; }
-li { margin: 3pt 0; text-align: justify; }
+li { margin: 3pt 0; }
 a { color: #17619c; text-decoration: none; word-break: break-word; }
 code {
   font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 8.8pt;
@@ -296,7 +300,7 @@ th, td {
 th { background: #eaf0f5; color: #152c42; font-weight: 600; }
 td.right, th.right { text-align: right; }
 td.center, th.center { text-align: center; }
-figure { margin: 9pt 0 4pt; text-align: center; break-inside: avoid; }
+figure { margin: 9pt 0 4pt; text-align: center; break-inside: avoid; break-after: avoid; }
 figure img { max-width: 100%; max-height: 225mm; }
 .pagebreak { break-after: page; page-break-after: always; }
 """

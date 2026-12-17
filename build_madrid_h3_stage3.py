@@ -188,6 +188,7 @@ def evaluate(db, split):
         "mae_veh_h": float(mean_absolute_error(y_test, estimates)),
         "r2": float(r2_score(y_test, estimates, force_finite=False)),
         "test_target_mean_veh_h": float(y_test.mean()),
+        "test_target_std_veh_h": float(y_test.std()),
         "test_lag_1h_available_pct": float(100 * np.isfinite(x_test[:, FEATURES.index("intensity_lag_1h")]).mean()),
         "train_first_hour": metadata["train"]["first_hour"],
         "train_last_hour": metadata["train"]["last_hour"],

@@ -16,36 +16,22 @@ import zipfile
 import duckdb
 import h3
 
+from build_madrid_h3_stage1 import H3_RESOLUTION, sensor_coordinates_for_month
+
 
 CELL = "88390cb1a9fffff"
 OUTPUT_FILENAME = "madrid_stage4_moncloa_diagnostics_2024Q2.json"
 CUTOFF = "2024-06-13T00:00:00+02:00"
-MONTHS = (
+PERIODS = (
     ("2024-04", datetime(2024, 4, 1), datetime(2024, 5, 1)),
     ("2024-05", datetime(2024, 5, 1), datetime(2024, 6, 1)),
-    ("2024-06", datetime(2024, 6, 1), datetime(2024, 7, 1)),
-)
-PERIODS = (
-    ("2024-04", "2024-04", datetime(2024, 4, 1), datetime(2024, 5, 1)),
-    ("2024-05", "2024-05", datetime(2024, 5, 1), datetime(2024, 6, 1)),
-    ("2024-06-13_2024-06-30", "2024-06", datetime(2024, 6, 13), datetime(2024, 7, 1)),
+    ("2024-06-01_2024-06-12", datetime(2024, 6, 1), datetime(2024, 6, 13)),
+    ("2024-06-13_2024-06-30", datetime(2024, 6, 13), datetime(2024, 7, 1)),
 )
 
 
-def sensor_cells(root):
-    sensors = {}
-    for month, _, _ in MONTHS:
-        path = root / f"madrid_traffic_sensor_locations_{month}.csv"
-        with path.open(encoding="utf-8-sig", newline="") as file:
-            for record in csv.DictReader(file, delimiter=";"):
-                sensors[int(record["id"])] = h3.latlng_to_cell(
-                    float(record["latitud"]), float(record["longitud"]), 8
-                )
-    return {sensor for sensor, cell in sensors.items() if cell == CELL}
-
-
-def read_raw_month(db, root, scratch, month, sensor_ids, start, stop):
-    archive_path = root / f"madrid_traffic_measurements_{month}.zip"
+def read_raw_month(db, root, scratch, sensor_ids, start, stop):
+    archive_path = root / f"madrid_traffic_measurements_{start:%Y-%m}.zip"
     with zipfile.ZipFile(archive_path) as archive:
         members = [name for name in archive.namelist() if name.lower().endswith(".csv")]
         if len(members) != 1:
@@ -72,14 +58,16 @@ def read_raw_month(db, root, scratch, month, sensor_ids, start, stop):
         sensor_hours AS (
             SELECT sensor_id, date_trunc('hour', fecha) AS hour_start,
                    avg(interval_rate) AS sensor_rate, sum(source_rows) AS source_rows,
-                   any_value(tipo_elem) AS tipo_elem
+                   any_value(tipo_elem) AS tipo_elem,
+                   min(fecha) FILTER (WHERE interval_rate > 0) AS first_positive_measurement
             FROM sensor_intervals
             GROUP BY sensor_id, hour_start
         )
         SELECT sensor_id, any_value(tipo_elem) AS tipo_elem,
                sum(source_rows)::BIGINT AS valid_rows,
                count(*) AS observed_hours,
-               avg(sensor_rate) AS mean_intensity_veh_h
+               avg(sensor_rate) AS mean_intensity_veh_h,
+               min(first_positive_measurement) AS first_positive_measurement
         FROM sensor_hours
         GROUP BY sensor_id
         ORDER BY sensor_id
@@ -142,9 +130,6 @@ def error_summary(root):
 
 def main():
     root = Path(__file__).resolve().parent
-    sensor_ids = sensor_cells(root)
-    if not sensor_ids:
-        raise ValueError("No sensors found in the diagnostic cell.")
     sensor_rows = []
     with tempfile.TemporaryDirectory(prefix="madrid-moncloa-") as workdir:
         scratch = Path(workdir) / "measurements.csv"
@@ -153,11 +138,16 @@ def main():
             "memory_limit": "2GB",
             "temp_directory": str(Path(workdir) / "duckdb"),
         }) as db:
-            for period, month, start, stop in PERIODS:
-                month_rows = read_raw_month(
-                    db, root, scratch, month, sensor_ids, start, stop
-                )
-                for sensor_id, tipo_elem, valid_rows, hours, mean in month_rows:
+            for period, start, stop in PERIODS:
+                coordinates, _ = sensor_coordinates_for_month(root, start.replace(day=1))
+                sensor_ids = {
+                    sensor_id for sensor_id, point in coordinates.items()
+                    if h3.latlng_to_cell(*point, H3_RESOLUTION) == CELL
+                }
+                if not sensor_ids:
+                    continue
+                month_rows = read_raw_month(db, root, scratch, sensor_ids, start, stop)
+                for sensor_id, tipo_elem, valid_rows, hours, mean, first_positive in month_rows:
                     sensor_rows.append({
                         "period": period,
                         "sensor_id": int(sensor_id),
@@ -165,6 +155,9 @@ def main():
                         "observed_hours": int(hours),
                         "valid_rows": int(valid_rows),
                         "mean_intensity_veh_h": float(mean),
+                        "first_positive_measurement_madrid": (
+                            first_positive.isoformat() + "+02:00" if first_positive else None
+                        ),
                     })
     result = {
         "h3_cell": CELL,

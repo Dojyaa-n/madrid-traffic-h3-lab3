@@ -23,14 +23,20 @@ CUTOFF_LOCAL = "2024-06-13T00:00:00+02:00"
 PERTURBATION_SQL = "100000.0 - coalesce({column}, 0.0)"
 
 
-def snapshot_features(db, table_name):
+def snapshot_features(db, table_name, expected_rows):
     db.execute(f"""
         CREATE OR REPLACE TEMP TABLE {table_name} AS
         SELECT g.hour_utc, f.*
         FROM feature_grid f
-        JOIN hourly_grid g ON g.h3_cell = f.h3_cell
+        LEFT JOIN hourly_grid g ON g.h3_cell = f.h3_cell
             AND g.hour_start_madrid = f.hour_start_madrid
     """)
+    rows, matched_rows, keys = db.execute(f"""
+        SELECT count(*), count(hour_utc), count(DISTINCT (h3_cell, hour_utc))
+        FROM {table_name}
+    """).fetchone()
+    if (rows, matched_rows, keys) != (expected_rows, expected_rows, expected_rows):
+        raise ValueError(f"{table_name}: expected one feature row per grid cell and hour.")
 
 
 def drop_feature_objects(db):
@@ -40,25 +46,21 @@ def drop_feature_objects(db):
     db.execute("DROP TABLE neighbor_edges")
 
 
-def count_difference(db, left_table, right_table, cutoff, before_cutoff):
-    comparison = "<=" if before_cutoff else ">"
-    columns = "h3_cell, hour_start_madrid, " + ", ".join(
-        row[0] for row in db.execute(f"DESCRIBE {left_table}").fetchall()
-        if row[0] not in (
-            "hour_utc", "h3_cell", "hour_start_madrid", "traffic_intensity_veh_h"
-        )
-    )
-    left = (f"SELECT {columns} FROM {left_table} "
-            f"WHERE hour_utc {comparison} ?::TIMESTAMPTZ")
-    right = (f"SELECT {columns} FROM {right_table} "
-             f"WHERE hour_utc {comparison} ?::TIMESTAMPTZ")
-    forward = db.execute(
-        f"SELECT count(*) FROM ({left} EXCEPT ALL {right})", [cutoff, cutoff]
-    ).fetchone()[0]
-    backward = db.execute(
-        f"SELECT count(*) FROM ({right} EXCEPT ALL {left})", [cutoff, cutoff]
-    ).fetchone()[0]
-    return int(forward), int(backward)
+def count_differences(db, columns, cutoff):
+    before = ", ".join(f"b.{column}" for column in columns)
+    after = ", ".join(f"a.{column}" for column in columns)
+    mismatches_before, mismatches_after, missing_keys = db.execute(f"""
+        SELECT count(*) FILTER (WHERE hour_utc <= ?::TIMESTAMPTZ),
+               count(*) FILTER (WHERE hour_utc > ?::TIMESTAMPTZ),
+               count(*) FILTER (WHERE b.h3_cell IS NULL OR a.h3_cell IS NULL)
+        FROM features_before b FULL OUTER JOIN features_after a
+        USING (h3_cell, hour_utc, hour_start_madrid)
+        WHERE b.h3_cell IS NULL OR a.h3_cell IS NULL
+           OR row({before}) IS DISTINCT FROM row({after})
+    """, [cutoff, cutoff]).fetchone()
+    if missing_keys:
+        raise ValueError("The grid keys changed after the temporal perturbation.")
+    return mismatches_before, mismatches_after
 
 
 def main():
@@ -71,12 +73,12 @@ def main():
         }) as db:
             rows, cells, hours = stage2.load_hourly_grid(db, root / stage2.INPUT_FILENAME)
             stage2.build_features(db)
-            snapshot_features(db, "features_before")
+            snapshot_features(db, "features_before", rows)
             columns = [
                 row[0] for row in db.execute(
                     "DESCRIBE features_before"
                 ).fetchall()
-                if row[0] not in ("hour_utc", "traffic_intensity_veh_h")
+                if row[0] not in ("h3_cell", "hour_start_madrid", "hour_utc", "traffic_intensity_veh_h")
             ]
             before_rows = db.execute(
                 "SELECT count(*) FROM features_before WHERE hour_utc <= ?::TIMESTAMPTZ",
@@ -102,14 +104,9 @@ def main():
             """, [CUTOFF_LOCAL, CUTOFF_LOCAL])
             drop_feature_objects(db)
             stage2.build_features(db)
-            snapshot_features(db, "features_after")
+            snapshot_features(db, "features_after", rows)
 
-            forward_before, backward_before = count_difference(
-                db, "features_before", "features_after", CUTOFF_LOCAL, True
-            )
-            forward_after, backward_after = count_difference(
-                db, "features_before", "features_after", CUTOFF_LOCAL, False
-            )
+            mismatches_before, mismatches_after = count_differences(db, columns, CUTOFF_LOCAL)
             result = {
                 "check": "temporal_leakage_perturbation",
                 "input_grid": stage2.INPUT_FILENAME,
@@ -124,15 +121,11 @@ def main():
                 "compared_feature_columns": columns,
                 "compared_feature_count": len(columns),
                 "rows_at_or_before_cutoff": int(before_rows),
-                "mismatched_rows_at_or_before_cutoff": forward_before + backward_before,
+                "mismatched_rows_at_or_before_cutoff": mismatches_before,
                 "rows_after_cutoff": int(after_rows),
-                "mismatched_rows_after_cutoff": forward_after + backward_after,
-                "features_at_or_before_cutoff_identical": (
-                    forward_before == 0 and backward_before == 0
-                ),
-                "perturbation_changed_future_features": (
-                    forward_after + backward_after > 0
-                ),
+                "mismatched_rows_after_cutoff": mismatches_after,
+                "features_at_or_before_cutoff_identical": mismatches_before == 0,
+                "perturbation_changed_future_features": mismatches_after > 0,
             }
             result["passed"] = (
                 result["features_at_or_before_cutoff_identical"]

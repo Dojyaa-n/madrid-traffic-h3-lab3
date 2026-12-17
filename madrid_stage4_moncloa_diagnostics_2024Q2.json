@@ -17,7 +17,7 @@
     "district": "Moncloa - Aravaca",
     "test_hours": 432,
     "catboost_mae_veh_h": 550.9842067312513,
-    "ridge_mae_veh_h": 237.52767537276844,
+    "ridge_mae_veh_h": 237.52767537276617,
     "upper_decile_definition": "per-cell upper decile of observed target over chronological test hours; bias = prediction minus observed",
     "upper_decile_threshold_veh_h": 4519.06875,
     "upper_decile_hours": 44,
@@ -31,7 +31,8 @@
       "tipo_elem": "M30",
       "observed_hours": 717,
       "valid_rows": 2861,
-      "mean_intensity_veh_h": 2908.003370525337
+      "mean_intensity_veh_h": 2908.0033705253372,
+      "first_positive_measurement_madrid": "2024-04-01T00:00:00+02:00"
     },
     {
       "period": "2024-04",
@@ -39,7 +40,8 @@
       "tipo_elem": "M30",
       "observed_hours": 597,
       "valid_rows": 2313,
-      "mean_intensity_veh_h": 2683.6049692908987
+      "mean_intensity_veh_h": 2683.604969290898,
+      "first_positive_measurement_madrid": "2024-04-01T00:00:00+02:00"
     },
     {
       "period": "2024-04",
@@ -47,7 +49,8 @@
       "tipo_elem": "C30",
       "observed_hours": 720,
       "valid_rows": 2880,
-      "mean_intensity_veh_h": 0.0
+      "mean_intensity_veh_h": 0.0,
+      "first_positive_measurement_madrid": null
     },
     {
       "period": "2024-04",
@@ -55,7 +58,8 @@
       "tipo_elem": "C30",
       "observed_hours": 720,
       "valid_rows": 2880,
-      "mean_intensity_veh_h": 0.0
+      "mean_intensity_veh_h": 0.0,
+      "first_positive_measurement_madrid": null
     },
     {
       "period": "2024-05",
@@ -63,7 +67,8 @@
       "tipo_elem": "M30",
       "observed_hours": 744,
       "valid_rows": 2967,
-      "mean_intensity_veh_h": 2783.0672043010754
+      "mean_intensity_veh_h": 2783.0672043010754,
+      "first_positive_measurement_madrid": "2024-05-01T00:00:00+02:00"
     },
     {
       "period": "2024-05",
@@ -71,7 +76,8 @@
       "tipo_elem": "M30",
       "observed_hours": 718,
       "valid_rows": 2804,
-      "mean_intensity_veh_h": 2562.4842154131848
+      "mean_intensity_veh_h": 2562.4842154131848,
+      "first_positive_measurement_madrid": "2024-05-01T00:00:00+02:00"
     },
     {
       "period": "2024-05",
@@ -79,7 +85,8 @@
       "tipo_elem": "C30",
       "observed_hours": 744,
       "valid_rows": 2976,
-      "mean_intensity_veh_h": 0.0
+      "mean_intensity_veh_h": 0.0,
+      "first_positive_measurement_madrid": null
     },
     {
       "period": "2024-05",
@@ -87,7 +94,44 @@
       "tipo_elem": "C30",
       "observed_hours": 744,
       "valid_rows": 2976,
-      "mean_intensity_veh_h": 0.0
+      "mean_intensity_veh_h": 0.0,
+      "first_positive_measurement_madrid": null
+    },
+    {
+      "period": "2024-06-01_2024-06-12",
+      "sensor_id": 3532,
+      "tipo_elem": "M30",
+      "observed_hours": 288,
+      "valid_rows": 1149,
+      "mean_intensity_veh_h": 2103.0266203703704,
+      "first_positive_measurement_madrid": "2024-06-01T00:00:00+02:00"
+    },
+    {
+      "period": "2024-06-01_2024-06-12",
+      "sensor_id": 6689,
+      "tipo_elem": "M30",
+      "observed_hours": 278,
+      "valid_rows": 1092,
+      "mean_intensity_veh_h": 2644.8555155875297,
+      "first_positive_measurement_madrid": "2024-06-01T00:00:00+02:00"
+    },
+    {
+      "period": "2024-06-01_2024-06-12",
+      "sensor_id": 7122,
+      "tipo_elem": "C30",
+      "observed_hours": 288,
+      "valid_rows": 1152,
+      "mean_intensity_veh_h": 1484.6302083333333,
+      "first_positive_measurement_madrid": "2024-06-05T14:00:00+02:00"
+    },
+    {
+      "period": "2024-06-01_2024-06-12",
+      "sensor_id": 7123,
+      "tipo_elem": "C30",
+      "observed_hours": 209,
+      "valid_rows": 828,
+      "mean_intensity_veh_h": 704.7703349282297,
+      "first_positive_measurement_madrid": "2024-06-05T13:00:00+02:00"
     },
     {
       "period": "2024-06-13_2024-06-30",
@@ -95,7 +139,8 @@
       "tipo_elem": "M30",
       "observed_hours": 427,
       "valid_rows": 1690,
-      "mean_intensity_veh_h": 2849.2702966432475
+      "mean_intensity_veh_h": 2849.2702966432475,
+      "first_positive_measurement_madrid": "2024-06-13T00:00:00+02:00"
     },
     {
       "period": "2024-06-13_2024-06-30",
@@ -103,7 +148,8 @@
       "tipo_elem": "M30",
       "observed_hours": 413,
       "valid_rows": 1611,
-      "mean_intensity_veh_h": 2592.885391444713
+      "mean_intensity_veh_h": 2592.885391444713,
+      "first_positive_measurement_madrid": "2024-06-13T00:00:00+02:00"
     },
     {
       "period": "2024-06-13_2024-06-30",
@@ -111,7 +157,8 @@
       "tipo_elem": "C30",
       "observed_hours": 432,
       "valid_rows": 1728,
-      "mean_intensity_veh_h": 2303.506365740741
+      "mean_intensity_veh_h": 2303.506365740741,
+      "first_positive_measurement_madrid": "2024-06-13T00:00:00+02:00"
     },
     {
       "period": "2024-06-13_2024-06-30",
@@ -119,7 +166,8 @@
       "tipo_elem": "C30",
       "observed_hours": 423,
       "valid_rows": 1691,
-      "mean_intensity_veh_h": 2735.1406619385343
+      "mean_intensity_veh_h": 2735.1406619385343,
+      "first_positive_measurement_madrid": "2024-06-13T09:15:00+02:00"
     }
   ]
 }

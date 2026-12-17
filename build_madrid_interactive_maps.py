@@ -48,8 +48,8 @@ def district_layer(root):
         districts,
         name="Границы районов",
         style_function=lambda _feature: {
-            "fillColor": "#ffffff",
-            "fillOpacity": 0.0,
+            "fill": False,
+            "interactive": False,
             "color": "#5f7183",
             "weight": 1.0,
             "opacity": 0.75,
@@ -119,7 +119,7 @@ def error_map(root):
     if not chronological or not spatial:
         raise ValueError("Both chronological and Carabanchel error rows are required.")
     vmax = 25.0 * math.ceil(
-        max(float(row["catboost_mae_veh_h"]) for row in rows) / 25.0
+        max(float(row["catboost_mae_veh_h"]) for row in chronological + spatial) / 25.0
     )
     scale = LinearColormap(
         colors=["#ffffb2", "#fecc5c", "#fd8d3c", "#f03b20", "#bd0026"],
@@ -130,11 +130,12 @@ def error_map(root):
     map_ = folium.Map(
         location=[40.4168, -3.7035],
         zoom_start=11,
-        tiles="OpenStreetMap",
+        tiles=None,
         control_scale=True,
     )
+    folium.TileLayer("OpenStreetMap", control=False).add_to(map_)
 
-    def make_layer(split_rows, name):
+    def make_layer(split_rows, name, show):
         features = [
             feature(row["h3_cell"], {
                 "h3_cell": row["h3_cell"],
@@ -157,6 +158,8 @@ def error_map(root):
         return folium.GeoJson(
             {"type": "FeatureCollection", "features": features},
             name=name,
+            overlay=False,
+            show=show,
             style_function=style,
             tooltip=folium.GeoJsonTooltip(
                 fields=["h3_cell", "district", "mae_veh_h", "bias_veh_h"],
@@ -166,8 +169,8 @@ def error_map(root):
             ),
         )
 
-    make_layer(chronological, "Хронологический тест (полная модель)").add_to(map_)
-    make_layer(spatial, "Карабанчель (пространственный тест, полная модель)").add_to(map_)
+    make_layer(chronological, "Хронологический тест (полная модель)", True).add_to(map_)
+    make_layer(spatial, "Карабанчель (пространственный тест, полная модель)", False).add_to(map_)
     district_layer(root).add_to(map_)
     scale.add_to(map_)
     folium.LayerControl(collapsed=False).add_to(map_)

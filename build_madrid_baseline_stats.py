@@ -3,7 +3,7 @@
 Запуск: py build_madrid_baseline_stats.py. Читает
 madrid_h3_8_hourly_features_2024Q2.csv и madrid_h3_8_hourly_2024Q2.csv,
 сохраняет JSON с временной и пространственной корреляцией цели и метриками
-простого прогноза «значение предыдущего часа».
+наивных прогнозов по предыдущему часу и тому же часу предыдущей недели.
 """
 
 import json
@@ -46,19 +46,31 @@ def temporal_stats(db, root):
         FROM features
         WHERE hour_start_madrid >= ?::TIMESTAMPTZ AND y IS NOT NULL
     """, [CUTOFF]).fetchone()
-    persistence = db.execute("""
-        WITH test AS (
-            SELECT y, lag1 FROM features
-            WHERE hour_start_madrid >= ?::TIMESTAMPTZ
-              AND y IS NOT NULL AND lag1 IS NOT NULL
-        )
-        SELECT count(*) AS rows,
-               sqrt(avg((lag1 - y) * (lag1 - y))) AS rmse_veh_h,
-               avg(abs(lag1 - y)) AS mae_veh_h,
-               var_samp(y) AS target_variance,
-               1.0 - avg((lag1 - y) * (lag1 - y)) / var_samp(y) AS r2
-        FROM test
-    """, [CUTOFF]).fetchone()
+    baselines = {}
+    for name, predictor, definition in (
+        ("persistence_lag_1h", "coalesce(lag1, train_mean)",
+         "previous hour, or the training target mean if the lag is missing"),
+        ("seasonal_naive_lag_168h", "coalesce(lag168, lag24, lag1, train_mean)",
+         "same hour last week; fallback to yesterday, previous hour, then training target mean"),
+    ):
+        n_rows, rmse, mae, r2 = db.execute(f"""
+            WITH train AS (
+                SELECT avg(y) AS train_mean FROM features
+                WHERE hour_start_madrid < ?::TIMESTAMPTZ
+            ), test AS (
+                SELECT y, {predictor} - y AS error FROM features CROSS JOIN train
+                WHERE hour_start_madrid >= ?::TIMESTAMPTZ AND y IS NOT NULL
+            )
+            SELECT count(error), sqrt(avg(error * error)), avg(abs(error)),
+                   1.0 - avg(error * error) / var_pop(y)
+            FROM test
+        """, [CUTOFF, CUTOFF]).fetchone()
+        if not n_rows or n_rows != row[0]:
+            raise ValueError(f"{name}: expected a prediction for every measured test row.")
+        baselines[name] = {
+            "rows": n_rows, "rmse_veh_h": rmse, "mae_veh_h": mae,
+            "r2": r2, "definition": definition,
+        }
     return {
         "scope": "chronological test, 2024-06-13..2024-06-30, measured targets",
         "rows": int(row[0]),
@@ -68,13 +80,7 @@ def temporal_stats(db, root):
         "lag_1h_rows": int(row[4]),
         "corr_with_lag_24h": float(row[5]),
         "corr_with_lag_168h": float(row[6]),
-        "persistence_lag_1h": {
-            "rows": int(persistence[0]),
-            "rmse_veh_h": float(persistence[1]),
-            "mae_veh_h": float(persistence[2]),
-            "r2": float(persistence[4]),
-            "definition": "prediction equals observed intensity of the previous hour",
-        },
+        **baselines,
     }
 
 
@@ -113,7 +119,7 @@ def spatial_stats(db, root):
         WHERE g.y IS NOT NULL
     """).fetchone()
     return {
-        "scope": "all measured Q2 2024 cell-hours; mean of measured ring-1 H3 neighbors at the same hour",
+        "scope": "Q2 2024 cell-hours with a measured target and at least one measured ring-1 neighbor at the same hour",
         "directed_neighbor_edges": len(edges),
         "rows": int(row[0]),
         "corr_with_ring1_neighbor_mean_same_hour": float(row[1]),

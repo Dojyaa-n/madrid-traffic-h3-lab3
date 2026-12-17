@@ -1,4 +1,4 @@
 h3_resolution,global_mean_hexagon_area_km2,active_sensors,observed_cells,median_active_sensors_per_cell,observed_cell_hours_pct,cells_with_both_neighbor_rings_pct
-7,5.161293,4693,62,59.0,99.9731,100.0
-8,0.737328,4693,292,14.0,99.8678,99.3151
-9,0.105333,4693,1197,3,98.7949,98.1621
+7,5.161293,4691,62,55.0,99.9155,100.0
+8,0.737328,4691,292,14.0,99.8628,99.3151
+9,0.105333,4691,1198,3.0,98.9958,98.1636

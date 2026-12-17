@@ -1,6 +1,7 @@
-"""Подготовить сравнение H3 на июньских данных и карту целевой переменной."""
+"""Подготовить сравнение H3 на майских данных и карту целевой переменной."""
 
 import csv
+from datetime import datetime
 import json
 import math
 import shutil
@@ -15,6 +16,7 @@ import matplotlib
 import numpy as np
 from shapely.geometry import shape
 
+from build_madrid_h3_stage1 import sensor_coordinates_for_month
 from plot_madrid_stage4_errors import (
     DISTRICTS_FILENAME, add_city_labels, draw_context, draw_scale, fit_bounds,
     hexagon_coordinates, project,
@@ -25,13 +27,15 @@ from matplotlib.collections import PolyCollection
 from matplotlib.colors import PowerNorm
 
 
-COMPARISON_FILENAME = "madrid_h3_resolution_comparison_june_2024.csv"
+COMPARISON_FILENAME = "madrid_h3_resolution_comparison_may_2024.csv"
 INTENSITY_FILENAME = "madrid_intensity_map_h3_8.png"
+COMPARISON_START = datetime(2024, 5, 1)
+COMPARISON_END = datetime(2024, 6, 1)
 
 
 def compare_resolutions(db, root, scratch):
-    with zipfile.ZipFile(root / "madrid_traffic_measurements_2024-06.zip") as archive:
-        with archive.open("06-2024.csv") as source, scratch.open("wb") as target:
+    with zipfile.ZipFile(root / f"madrid_traffic_measurements_{COMPARISON_START:%Y-%m}.zip") as archive:
+        with archive.open(f"{COMPARISON_START:%m-%Y}.csv") as source, scratch.open("wb") as target:
             shutil.copyfileobj(source, target, length=1024 * 1024)
     db.execute("""
         CREATE TEMP TABLE sensor_hours AS
@@ -41,20 +45,15 @@ def compare_resolutions(db, root, scratch):
                 'ocupacion':'VARCHAR','carga':'VARCHAR','vmed':'VARCHAR','error':'VARCHAR',
                 'periodo_integracion':'VARCHAR'})
         WHERE error='N' AND intensidad>=0
-          AND fecha>=TIMESTAMP '2024-06-01' AND fecha<TIMESTAMP '2024-07-01'
-    """, [str(scratch)])
+          AND fecha >= ? AND fecha < ?
+    """, [str(scratch), COMPARISON_START, COMPARISON_END])
     scratch.unlink()
-    with (root / "madrid_traffic_sensor_locations_2024-06.csv").open(
-        encoding="utf-8-sig", newline=""
-    ) as file:
-        coordinates = {
-            int(r["id"]): (float(r["latitud"]), float(r["longitud"]))
-            for r in csv.DictReader(file, delimiter=";")
-        }
+    coordinates, _ = sensor_coordinates_for_month(root, COMPARISON_START)
     active = {sensor for (sensor,) in db.execute("SELECT DISTINCT sensor_id FROM sensor_hours").fetchall()}
     if not active <= coordinates.keys():
-        raise ValueError("June has traffic counts without matching sensor coordinates.")
+        raise ValueError("The comparison period has observations without matching sensor coordinates.")
 
+    period_hours = (COMPARISON_END - COMPARISON_START).days * 24
     results = []
     for level in (7, 8, 9):
         db.execute("CREATE OR REPLACE TEMP TABLE cells(sensor_id INTEGER PRIMARY KEY, cell VARCHAR)")
@@ -77,7 +76,7 @@ def compare_resolutions(db, root, scratch):
             "observed_cells": len(cells),
             "median_active_sensors_per_cell": median(count for _, count, _ in rows),
             "observed_cell_hours_pct": round(
-                100 * sum(hours for _, _, hours in rows) / (len(cells) * 720), 4
+                100 * sum(hours for _, _, hours in rows) / (len(cells) * period_hours), 4
             ),
             "cells_with_both_neighbor_rings_pct": round(100 * both_rings / len(cells), 4),
         })
@@ -132,7 +131,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="madrid-h3-pilot-") as workdir, duckdb.connect(
         config={"threads": 6, "memory_limit": "2GB", "temp_directory": str(Path(workdir) / "duckdb")}
     ) as db:
-        comparison = compare_resolutions(db, root, Path(workdir) / "june.csv")
+        comparison = compare_resolutions(db, root, Path(workdir) / "measurements.csv")
         with tempfile.TemporaryDirectory(dir=root, prefix="madrid-report-assets-") as output_dir:
             out = Path(output_dir)
             with (out / COMPARISON_FILENAME).open("w", encoding="utf-8", newline="") as file:
