@@ -1,0 +1,25 @@
+{
+  "temporal": {
+    "scope": "chronological test, 2024-06-13..2024-06-30, measured targets",
+    "rows": 126058,
+    "target_mean_veh_h": 356.34802011566165,
+    "target_std_veh_h": 410.51262010768,
+    "corr_with_lag_1h": 0.9563624901164356,
+    "lag_1h_rows": 125978,
+    "corr_with_lag_24h": 0.9405896608621587,
+    "corr_with_lag_168h": 0.9864129771854269,
+    "persistence_lag_1h": {
+      "rows": 125978,
+      "rmse_veh_h": 121.3007388501728,
+      "mae_veh_h": 63.80971651665353,
+      "r2": 0.912725553241002,
+      "definition": "prediction equals observed intensity of the previous hour"
+    }
+  },
+  "spatial": {
+    "scope": "all measured Q2 2024 cell-hours; mean of measured ring-1 H3 neighbors at the same hour",
+    "directed_neighbor_edges": 1484,
+    "rows": 634791,
+    "corr_with_ring1_neighbor_mean_same_hour": 0.7003179086960073
+  }
+}

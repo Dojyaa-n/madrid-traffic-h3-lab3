@@ -12,7 +12,6 @@
 import csv
 import json
 import math
-import os
 from pathlib import Path
 import tempfile
 import zipfile
@@ -46,7 +45,7 @@ VARIANTS = {
         feature for feature in s3.FEATURES if feature not in SPATIAL_LAGS + TEMPORAL_LAGS
     ),
 }
-THREADS = min(os.cpu_count() or 1, 6)
+THREADS = 6
 CATBOOST_PARAMS = {
     "iterations": 240,
     "depth": 6,

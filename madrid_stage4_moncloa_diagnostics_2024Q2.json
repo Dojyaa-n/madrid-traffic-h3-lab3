@@ -1,0 +1,125 @@
+{
+  "h3_cell": "88390cb1a9fffff",
+  "train_period": {
+    "first_hour": "2024-04-01T00:00:00+02:00",
+    "last_hour": "2024-06-12T23:00:00+02:00",
+    "measured_hours": 1752,
+    "mean_veh_h": 1411.0186413944064
+  },
+  "test_period": {
+    "first_hour": "2024-06-13T00:00:00+02:00",
+    "last_hour": "2024-06-30T23:00:00+02:00",
+    "measured_hours": 432,
+    "mean_veh_h": 2619.8772665949073
+  },
+  "errors": {
+    "split": "chronological",
+    "district": "Moncloa - Aravaca",
+    "test_hours": 432,
+    "catboost_mae_veh_h": 550.9842067312513,
+    "ridge_mae_veh_h": 237.52767537276844,
+    "upper_decile_definition": "per-cell upper decile of observed target over chronological test hours; bias = prediction minus observed",
+    "upper_decile_threshold_veh_h": 4519.06875,
+    "upper_decile_hours": 44,
+    "catboost_mae_upper_decile_veh_h": 1444.799804982128,
+    "catboost_bias_upper_decile_veh_h": -1444.799804982128
+  },
+  "sensor_period_means": [
+    {
+      "period": "2024-04",
+      "sensor_id": 3532,
+      "tipo_elem": "M30",
+      "observed_hours": 717,
+      "valid_rows": 2861,
+      "mean_intensity_veh_h": 2908.003370525337
+    },
+    {
+      "period": "2024-04",
+      "sensor_id": 6689,
+      "tipo_elem": "M30",
+      "observed_hours": 597,
+      "valid_rows": 2313,
+      "mean_intensity_veh_h": 2683.6049692908987
+    },
+    {
+      "period": "2024-04",
+      "sensor_id": 7122,
+      "tipo_elem": "C30",
+      "observed_hours": 720,
+      "valid_rows": 2880,
+      "mean_intensity_veh_h": 0.0
+    },
+    {
+      "period": "2024-04",
+      "sensor_id": 7123,
+      "tipo_elem": "C30",
+      "observed_hours": 720,
+      "valid_rows": 2880,
+      "mean_intensity_veh_h": 0.0
+    },
+    {
+      "period": "2024-05",
+      "sensor_id": 3532,
+      "tipo_elem": "M30",
+      "observed_hours": 744,
+      "valid_rows": 2967,
+      "mean_intensity_veh_h": 2783.0672043010754
+    },
+    {
+      "period": "2024-05",
+      "sensor_id": 6689,
+      "tipo_elem": "M30",
+      "observed_hours": 718,
+      "valid_rows": 2804,
+      "mean_intensity_veh_h": 2562.4842154131848
+    },
+    {
+      "period": "2024-05",
+      "sensor_id": 7122,
+      "tipo_elem": "C30",
+      "observed_hours": 744,
+      "valid_rows": 2976,
+      "mean_intensity_veh_h": 0.0
+    },
+    {
+      "period": "2024-05",
+      "sensor_id": 7123,
+      "tipo_elem": "C30",
+      "observed_hours": 744,
+      "valid_rows": 2976,
+      "mean_intensity_veh_h": 0.0
+    },
+    {
+      "period": "2024-06-13_2024-06-30",
+      "sensor_id": 3532,
+      "tipo_elem": "M30",
+      "observed_hours": 427,
+      "valid_rows": 1690,
+      "mean_intensity_veh_h": 2849.2702966432475
+    },
+    {
+      "period": "2024-06-13_2024-06-30",
+      "sensor_id": 6689,
+      "tipo_elem": "M30",
+      "observed_hours": 413,
+      "valid_rows": 1611,
+      "mean_intensity_veh_h": 2592.885391444713
+    },
+    {
+      "period": "2024-06-13_2024-06-30",
+      "sensor_id": 7122,
+      "tipo_elem": "C30",
+      "observed_hours": 432,
+      "valid_rows": 1728,
+      "mean_intensity_veh_h": 2303.506365740741
+    },
+    {
+      "period": "2024-06-13_2024-06-30",
+      "sensor_id": 7123,
+      "tipo_elem": "C30",
+      "observed_hours": 423,
+      "valid_rows": 1691,
+      "mean_intensity_veh_h": 2735.1406619385343
+    }
+  ]
+}

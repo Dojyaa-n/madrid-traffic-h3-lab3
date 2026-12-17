@@ -1,5 +1,6 @@
 catboost==1.2.10
 duckdb==1.4.4
+folium==1.0.0
 h3==4.5.1
 joblib==1.5.2
 matplotlib==3.10.9
