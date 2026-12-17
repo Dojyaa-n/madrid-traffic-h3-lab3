@@ -1,0 +1,284 @@
+{
+  "split": "spatial_carabanchel",
+  "selection_metric": "mean_validation_rmse_veh_h",
+  "validation_folds": [
+    {
+      "district_code": "02",
+      "district": "Arganzuela",
+      "cells": {
+        "inner_buffer": [
+          "88390ca301fffff",
+          "88390ca303fffff",
+          "88390ca309fffff",
+          "88390ca30bfffff",
+          "88390ca319fffff",
+          "88390ca31dfffff",
+          "88390ca349fffff",
+          "88390ca34bfffff",
+          "88390ca351fffff",
+          "88390ca353fffff",
+          "88390ca357fffff",
+          "88390ca35dfffff",
+          "88390cb1a3fffff"
+        ],
+        "validation": [
+          "88390ca355fffff"
+        ]
+      },
+      "train_rows": 543169,
+      "validation_rows": 2183
+    },
+    {
+      "district_code": "07",
+      "district": "Chamber\u00ed",
+      "cells": {
+        "validation": [
+          "88390cb183fffff",
+          "88390cb195fffff"
+        ],
+        "inner_buffer": [
+          "88390ca26dfffff",
+          "88390cb181fffff",
+          "88390cb187fffff",
+          "88390cb18bfffff",
+          "88390cb191fffff",
+          "88390cb197fffff",
+          "88390cb199fffff",
+          "88390cb19dfffff",
+          "88390cb1b9fffff",
+          "88390cb1bbfffff",
+          "88390cb1d7fffff"
+        ]
+      },
+      "train_rows": 545355,
+      "validation_rows": 4362
+    },
+    {
+      "district_code": "13",
+      "district": "Puente de Vallecas",
+      "cells": {
+        "inner_buffer": [
+          "88390ca009fffff",
+          "88390ca041fffff",
+          "88390ca043fffff",
+          "88390ca047fffff",
+          "88390ca049fffff",
+          "88390ca04bfffff",
+          "88390ca069fffff",
+          "88390ca06bfffff",
+          "88390ca221fffff",
+          "88390ca225fffff",
+          "88390ca227fffff",
+          "88390ca22dfffff",
+          "88390ca301fffff",
+          "88390ca303fffff",
+          "88390ca307fffff",
+          "88390ca30bfffff",
+          "88390ca319fffff",
+          "88390ca31dfffff",
+          "88390ca335fffff",
+          "88390ca339fffff",
+          "88390ca33dfffff",
+          "88390ca353fffff",
+          "88390ca357fffff"
+        ],
+        "validation": [
+          "88390ca045fffff",
+          "88390ca04dfffff",
+          "88390ca311fffff",
+          "88390ca313fffff",
+          "88390ca315fffff",
+          "88390ca317fffff",
+          "88390ca31bfffff"
+        ]
+      },
+      "train_rows": 508212,
+      "validation_rows": 15281
+    }
+  ],
+  "models": {
+    "ridge": {
+      "candidates": [
+        {
+          "parameters": {
+            "alpha": 1.0
+          },
+          "fold_rmse_veh_h": [
+            167.40429409527212,
+            393.43528772229797,
+            137.57635591522705
+          ],
+          "mean_validation_rmse_veh_h": 232.80531257759904
+        },
+        {
+          "parameters": {
+            "alpha": 0.01
+          },
+          "fold_rmse_veh_h": [
+            167.40405252127206,
+            393.43380379808707,
+            137.57581656962955
+          ],
+          "mean_validation_rmse_veh_h": 232.8045576296629
+        },
+        {
+          "parameters": {
+            "alpha": 0.1
+          },
+          "fold_rmse_veh_h": [
+            167.40407449064142,
+            393.43393872667906,
+            137.57586560713997
+          ],
+          "mean_validation_rmse_veh_h": 232.80462627482015
+        },
+        {
+          "parameters": {
+            "alpha": 10.0
+          },
+          "fold_rmse_veh_h": [
+            167.40648126020236,
+            393.44874871791933,
+            137.58125230379883
+          ],
+          "mean_validation_rmse_veh_h": 232.81216076064015
+        },
+        {
+          "parameters": {
+            "alpha": 100.0
+          },
+          "fold_rmse_veh_h": [
+            167.42748903710313,
+            393.5805313765928,
+            137.6295560449199
+          ],
+          "mean_validation_rmse_veh_h": 232.87919215287192
+        },
+        {
+          "parameters": {
+            "alpha": 1000.0
+          },
+          "fold_rmse_veh_h": [
+            167.5696215977463,
+            394.66930377329373,
+            138.05417290675948
+          ],
+          "mean_validation_rmse_veh_h": 233.43103275926651
+        }
+      ],
+      "selected": {
+        "parameters": {
+          "alpha": 0.01
+        },
+        "fold_rmse_veh_h": [
+          167.40405252127206,
+          393.43380379808707,
+          137.57581656962955
+        ],
+        "mean_validation_rmse_veh_h": 232.8045576296629
+      }
+    },
+    "catboost": {
+      "candidates": [
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 6,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            222.7228837166917,
+            480.50887076917843,
+            163.87046435042808
+          ],
+          "mean_validation_rmse_veh_h": 289.03407294543274
+        },
+        {
+          "parameters": {
+            "iterations": 360,
+            "depth": 6,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            219.16696431084884,
+            480.390693309416,
+            162.47539578345854
+          ],
+          "mean_validation_rmse_veh_h": 287.3443511345745
+        },
+        {
+          "parameters": {
+            "iterations": 360,
+            "depth": 6,
+            "learning_rate": 0.06,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            206.62620099270333,
+            481.0303930805922,
+            161.70288469808168
+          ],
+          "mean_validation_rmse_veh_h": 283.11982625712574
+        },
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 4,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            205.49773254626308,
+            462.60545402989914,
+            134.62263680436917
+          ],
+          "mean_validation_rmse_veh_h": 267.5752744601771
+        },
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 8,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            230.41044470018616,
+            501.1244276268501,
+            176.13793495275365
+          ],
+          "mean_validation_rmse_veh_h": 302.55760242659665
+        },
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 6,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 10.0
+          },
+          "fold_rmse_veh_h": [
+            205.08964830722334,
+            467.6707318919656,
+            159.67055326781943
+          ],
+          "mean_validation_rmse_veh_h": 277.4769778223361
+        }
+      ],
+      "selected": {
+        "parameters": {
+          "iterations": 240,
+          "depth": 4,
+          "learning_rate": 0.12,
+          "l2_leaf_reg": 3.0
+        },
+        "fold_rmse_veh_h": [
+          205.49773254626308,
+          462.60545402989914,
+          134.62263680436917
+        ],
+        "mean_validation_rmse_veh_h": 267.5752744601771
+      }
+    }
+  }
+}

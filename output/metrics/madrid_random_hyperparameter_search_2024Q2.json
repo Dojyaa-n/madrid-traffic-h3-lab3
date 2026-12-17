@@ -1,0 +1,169 @@
+{
+  "split": "random",
+  "selection_metric": "mean_validation_rmse_veh_h",
+  "validation_folds": [
+    {
+      "random_seed": 43,
+      "validation_fraction": 0.2,
+      "train_rows": 407666,
+      "validation_rows": 101917
+    }
+  ],
+  "models": {
+    "ridge": {
+      "candidates": [
+        {
+          "parameters": {
+            "alpha": 1.0
+          },
+          "fold_rmse_veh_h": [
+            145.09650653560718
+          ],
+          "mean_validation_rmse_veh_h": 145.09650653560718
+        },
+        {
+          "parameters": {
+            "alpha": 0.01
+          },
+          "fold_rmse_veh_h": [
+            145.09651549498673
+          ],
+          "mean_validation_rmse_veh_h": 145.09651549498673
+        },
+        {
+          "parameters": {
+            "alpha": 0.1
+          },
+          "fold_rmse_veh_h": [
+            145.09651467957923
+          ],
+          "mean_validation_rmse_veh_h": 145.09651467957923
+        },
+        {
+          "parameters": {
+            "alpha": 10.0
+          },
+          "fold_rmse_veh_h": [
+            145.0964261026123
+          ],
+          "mean_validation_rmse_veh_h": 145.0964261026123
+        },
+        {
+          "parameters": {
+            "alpha": 100.0
+          },
+          "fold_rmse_veh_h": [
+            145.09571897085647
+          ],
+          "mean_validation_rmse_veh_h": 145.09571897085647
+        },
+        {
+          "parameters": {
+            "alpha": 1000.0
+          },
+          "fold_rmse_veh_h": [
+            145.09573539604963
+          ],
+          "mean_validation_rmse_veh_h": 145.09573539604963
+        }
+      ],
+      "selected": {
+        "parameters": {
+          "alpha": 100.0
+        },
+        "fold_rmse_veh_h": [
+          145.09571897085647
+        ],
+        "mean_validation_rmse_veh_h": 145.09571897085647
+      }
+    },
+    "catboost": {
+      "candidates": [
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 6,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            68.55788645570696
+          ],
+          "mean_validation_rmse_veh_h": 68.55788645570696
+        },
+        {
+          "parameters": {
+            "iterations": 360,
+            "depth": 6,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            64.56395490898623
+          ],
+          "mean_validation_rmse_veh_h": 64.56395490898623
+        },
+        {
+          "parameters": {
+            "iterations": 360,
+            "depth": 6,
+            "learning_rate": 0.06,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            70.77032999034388
+          ],
+          "mean_validation_rmse_veh_h": 70.77032999034388
+        },
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 4,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            80.1258516086924
+          ],
+          "mean_validation_rmse_veh_h": 80.1258516086924
+        },
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 8,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 3.0
+          },
+          "fold_rmse_veh_h": [
+            62.28289055564722
+          ],
+          "mean_validation_rmse_veh_h": 62.28289055564722
+        },
+        {
+          "parameters": {
+            "iterations": 240,
+            "depth": 6,
+            "learning_rate": 0.12,
+            "l2_leaf_reg": 10.0
+          },
+          "fold_rmse_veh_h": [
+            68.8282966276811
+          ],
+          "mean_validation_rmse_veh_h": 68.8282966276811
+        }
+      ],
+      "selected": {
+        "parameters": {
+          "iterations": 240,
+          "depth": 8,
+          "learning_rate": 0.12,
+          "l2_leaf_reg": 3.0
+        },
+        "fold_rmse_veh_h": [
+          62.28289055564722
+        ],
+        "mean_validation_rmse_veh_h": 62.28289055564722
+      }
+    }
+  }
+}

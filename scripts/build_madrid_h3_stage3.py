@@ -51,6 +51,12 @@ TEST_FRACTION = 0.20
 CHRONOLOGICAL_CUTOFF = "2024-06-13T00:00:00+02:00"
 RIDGE_ALPHA = 1.0
 SPLITS = ("random", "chronological", "spatial_carabanchel")
+# Выбраны на внутренней валидации соответствующего разбиения.
+RIDGE_ALPHA_BY_SPLIT = {
+    "random": 100.0,
+    "chronological": 1000.0,
+    "spatial_carabanchel": 0.01,
+}
 FEATURES = (
     "cell_latitude", "cell_longitude",
     "distance_to_puerta_del_sol_m", "distance_to_m30_junction_m",
@@ -71,15 +77,19 @@ def carabanchel_cells(db, path):
     if len(district) != 1 or not district[0].is_valid or district[0].is_empty:
         raise ValueError("Expected the valid official polygon of Carabanchel (district 11).")
 
+    return district_cells(db, district[0])
+
+
+def district_cells(db, district):
     test_cells, buffer_cells = [], []
     for (cell,) in db.execute("SELECT DISTINCT h3_cell FROM hourly_grid ORDER BY h3_cell").fetchall():
         hexagon = Polygon([(lon, lat) for lat, lon in h3.cell_to_boundary(cell)])
-        if district[0].covers(hexagon):
+        if district.covers(hexagon):
             test_cells.append(cell)
-        elif district[0].intersects(hexagon):
+        elif district.intersects(hexagon):
             buffer_cells.append(cell)
     if not test_cells:
-        raise ValueError("No complete H3 cells are contained in Carabanchel.")
+        raise ValueError("No complete H3 cells are contained in the district.")
     return test_cells, buffer_cells
 
 
@@ -125,29 +135,34 @@ def assign_split(db, split, test_cells, buffer_cells):
         if not strictly_ordered:
             raise ValueError("Chronological train and test hours must be strictly ordered.")
     else:
-        # Mask the held-out observations before computing any lag or neighborhood mean.
-        db.execute("""
-            UPDATE hourly_grid g SET history_intensity_veh_h = NULL
-            FROM evaluation_rows e
-            WHERE g.h3_cell = e.h3_cell AND g.hour_utc = e.hour_utc AND e.role <> 'train'
-        """)
-        exposed_test_labels = db.execute("""
-            SELECT count(*)
-            FROM hourly_grid g JOIN evaluation_rows e USING (h3_cell, hour_utc)
-            WHERE e.role <> 'train' AND g.history_intensity_veh_h IS NOT NULL
-        """).fetchone()[0]
-        if exposed_test_labels:
-            raise ValueError(f"{split}: held-out targets remain in the feature history.")
+        mask_held_out_history(db)
 
 
-def model_rows(db, role):
+def mask_held_out_history(db):
+    db.execute("""
+        UPDATE hourly_grid g SET history_intensity_veh_h = NULL
+        FROM evaluation_rows e
+        WHERE g.h3_cell = e.h3_cell AND g.hour_utc = e.hour_utc AND e.role <> 'train'
+    """)
+    exposed_labels = db.execute("""
+        SELECT count(*)
+        FROM hourly_grid g JOIN evaluation_rows e USING (h3_cell, hour_utc)
+        WHERE e.role <> 'train' AND g.history_intensity_veh_h IS NOT NULL
+    """).fetchone()[0]
+    if exposed_labels:
+        raise ValueError("Held-out targets remain in the feature history.")
+
+
+def model_rows(db, role, start_hour=None, end_hour=None):
     columns = ", ".join(f"f.{column}" for column in FEATURES)
     result = db.execute(f"""
         SELECT f.{TARGET}, {columns}
         FROM feature_grid f JOIN evaluation_rows e USING (h3_cell, hour_start_madrid)
         WHERE e.role = ?
+            AND e.hour_utc >= coalesce(?::TIMESTAMPTZ, '-infinity'::TIMESTAMPTZ)
+            AND e.hour_utc < coalesce(?::TIMESTAMPTZ, 'infinity'::TIMESTAMPTZ)
         ORDER BY e.row_id
-    """, [role]).fetchnumpy()
+    """, [role, start_hour, end_hour]).fetchnumpy()
     predictors = np.column_stack([
         np.ma.asarray(result[name], dtype=np.float64).filled(np.nan) for name in FEATURES
     ])
@@ -157,15 +172,19 @@ def model_rows(db, role):
     return predictors, target
 
 
+def ridge_pipeline(alpha):
+    return make_pipeline(
+        SimpleImputer(strategy="median", keep_empty_features=True),
+        StandardScaler(),
+        Ridge(alpha=alpha),
+    )
+
+
 def evaluate(db, split):
     stage2.build_features(db)
     x_train, y_train = model_rows(db, "train")
     x_test, y_test = model_rows(db, "test")
-    model = make_pipeline(
-        SimpleImputer(strategy="median", keep_empty_features=True),
-        StandardScaler(),
-        Ridge(alpha=RIDGE_ALPHA),
-    )
+    model = ridge_pipeline(RIDGE_ALPHA_BY_SPLIT[split])
     model.fit(x_train, y_train)
     estimates = model.predict(x_test)
 
@@ -236,7 +255,7 @@ def main():
             writer.writeheader()
             writer.writerows(scores)
         joblib.dump({
-            "features": FEATURES, "target": TARGET, "ridge_alpha": RIDGE_ALPHA,
+            "features": FEATURES, "target": TARGET, "ridge_alpha_by_split": RIDGE_ALPHA_BY_SPLIT,
             "random_seed": RANDOM_SEED, "random_test_fraction": TEST_FRACTION,
             "chronological_cutoff": CHRONOLOGICAL_CUTOFF, "splits": models,
         }, models_path, compress=3)

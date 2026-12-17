@@ -4,8 +4,9 @@
 нужен CatBoost 1.2.10. Карта строится скриптом plot_madrid_stage4_errors.py.
 
 Пайплайн повторяет разбиения третьего этапа, включая маскирование истории.
-Сохраненные модели Ridge проверяются на тех же тестовых строках. Во всех
-экспериментах CatBoost имеет одну конфигурацию и обучается на train.
+Сохраненные модели Ridge проверяются на тех же тестовых строках. Внутри
+каждого разбиения конфигурация CatBoost одинакова для всех наборов признаков.
+В каждом разбиении используются параметры его внутренней валидации.
 Тестовые прогнозы используются для расчёта метрик и диагностики ошибок.
 """
 
@@ -65,6 +66,11 @@ CATBOOST_PARAMS = {
     "allow_writing_files": False,
     "verbose": False,
 }
+CATBOOST_PARAMS_BY_SPLIT = {
+    "random": {**CATBOOST_PARAMS, "depth": 8},
+    "chronological": {**CATBOOST_PARAMS, "depth": 8},
+    "spatial_carabanchel": {**CATBOOST_PARAMS, "depth": 4},
+}
 
 
 def load_districts(path):
@@ -99,12 +105,12 @@ def metrics(split, model, variant, train_rows, target, prediction, features):
     }
 
 
-def train_catboost(x_train, y_train, x_test, features):
+def train_catboost(x_train, y_train, x_test, features, parameters=None):
     indices = [s3.FEATURES.index(feature) for feature in features]
     train = np.asfortranarray(x_train[:, indices], dtype=np.float32)
     test = np.asfortranarray(x_test[:, indices], dtype=np.float32)
     pool = Pool(train, label=y_train, feature_names=list(features), thread_count=THREADS)
-    model = CatBoostRegressor(**CATBOOST_PARAMS)
+    model = CatBoostRegressor(**{**CATBOOST_PARAMS, **(parameters or {})})
     model.fit(pool)
     return model, model.predict(test, thread_count=THREADS)
 
@@ -203,7 +209,9 @@ def evaluate_split(db, scratch, split, saved, districts):
     model_path = scratch / f"catboost_{split}.cbm"
     for variant, features in VARIANTS.items():
         print(f"Training CatBoost / {split} / {variant}", flush=True)
-        model, prediction = train_catboost(x_train, y_train, x_test, features)
+        model, prediction = train_catboost(
+            x_train, y_train, x_test, features, CATBOOST_PARAMS_BY_SPLIT[split]
+        )
         result = metrics(split, "catboost", variant, len(y_train), y_test, prediction, features)
         print(json.dumps(result), flush=True)
         measurements.append(result)
@@ -239,8 +247,9 @@ def main():
         or ridge_bundle["random_seed"] != s3.RANDOM_SEED
         or ridge_bundle["random_test_fraction"] != s3.TEST_FRACTION
         or ridge_bundle["chronological_cutoff"] != s3.CHRONOLOGICAL_CUTOFF
+        or ridge_bundle.get("ridge_alpha_by_split") != s3.RIDGE_ALPHA_BY_SPLIT
     ):
-        raise ValueError("The saved Ridge models use a different stage 3 protocol.")
+        raise ValueError("The saved Ridge models use a different protocol. Rerun stage 3.")
 
     all_metrics, all_importance, all_errors, all_models = [], [], [], []
     with tempfile.TemporaryDirectory(prefix="madrid-stage4-") as workdir:
@@ -269,7 +278,7 @@ def main():
                     archive.write(model_path, arcname=model_path.name)
                 archive.writestr("metadata.json", json.dumps({
                     "features": s3.FEATURES, "target": s3.TARGET,
-                    "catboost_parameters": CATBOOST_PARAMS,
+                    "catboost_parameters_by_split": CATBOOST_PARAMS_BY_SPLIT,
                     "splits": s3.SPLITS, "chronological_cutoff": s3.CHRONOLOGICAL_CUTOFF,
                     "random_seed": s3.RANDOM_SEED, "random_test_fraction": s3.TEST_FRACTION,
                     "spatial_test_cells": ridge_bundle["splits"]["spatial_carabanchel"]["test_cells"],
