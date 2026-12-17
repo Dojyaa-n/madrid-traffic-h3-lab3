@@ -1,6 +1,6 @@
 """CatBoost, сравнение с Ridge и исследование ошибок в Мадриде.
 
-Запуск — py build_madrid_h3_stage4.py. Помимо зависимостей третьего этапа,
+Запуск — py scripts/build_madrid_h3_stage4.py. Помимо зависимостей третьего этапа,
 нужен CatBoost 1.2.10. Карта строится скриптом plot_madrid_stage4_errors.py.
 
 Пайплайн повторяет разбиения третьего этапа, включая маскирование истории.
@@ -26,6 +26,8 @@ from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_err
 
 import build_madrid_h3_stage2 as s2
 import build_madrid_h3_stage3 as s3
+
+from project_paths import METRICS_DIR, MODELS_DIR, PROCESSED_DIR, REFERENCE_DIR
 
 
 DISTRICTS_FILENAME = "madrid_district_boundaries.geojson"
@@ -167,10 +169,10 @@ def cell_errors(split, test_cells, target, ridge, catboost, lag_previous, distri
     return results
 
 
-def evaluate_split(db, root, scratch, split, saved, districts):
-    s2.load_hourly_grid(db, root / s2.INPUT_FILENAME)
+def evaluate_split(db, scratch, split, saved, districts):
+    s2.load_hourly_grid(db, PROCESSED_DIR / s2.INPUT_FILENAME)
     test_cells, buffer_cells = (
-        s3.carabanchel_cells(db, root / s3.BOUNDARY_FILENAME)
+        s3.carabanchel_cells(db, REFERENCE_DIR / s3.BOUNDARY_FILENAME)
         if split == "spatial_carabanchel" else ([], [])
     )
     if test_cells != saved["test_cells"] or buffer_cells != saved["buffer_cells"]:
@@ -228,9 +230,9 @@ def write_rows(path, rows):
 
 
 def main():
-    root = Path(__file__).resolve().parent
-    districts = load_districts(root / DISTRICTS_FILENAME)
-    ridge_bundle = joblib.load(root / s3.MODELS_FILENAME)
+    METRICS_DIR.mkdir(parents=True, exist_ok=True)
+    districts = load_districts(REFERENCE_DIR / DISTRICTS_FILENAME)
+    ridge_bundle = joblib.load(MODELS_DIR / s3.MODELS_FILENAME)
     if (
         tuple(ridge_bundle["features"]) != s3.FEATURES
         or ridge_bundle["target"] != s3.TARGET
@@ -250,14 +252,14 @@ def main():
                 "temp_directory": str(scratch / f"duckdb-{split}"),
             }) as db:
                 measurements, importance, errors, model_path = evaluate_split(
-                    db, root, scratch, split, ridge_bundle["splits"][split], districts
+                    db, scratch, split, ridge_bundle["splits"][split], districts
                 )
             all_metrics.extend(measurements)
             all_importance.extend(importance)
             all_errors.extend(errors)
             all_models.append(model_path)
 
-        with tempfile.TemporaryDirectory(dir=root, prefix="madrid-comparison-") as output_dir:
+        with tempfile.TemporaryDirectory(dir=METRICS_DIR, prefix="madrid-comparison-") as output_dir:
             out = Path(output_dir)
             write_rows(out / METRICS_FILENAME, all_metrics)
             write_rows(out / IMPORTANCE_FILENAME, all_importance)
@@ -273,9 +275,15 @@ def main():
                     "spatial_test_cells": ridge_bundle["splits"]["spatial_carabanchel"]["test_cells"],
                     "spatial_buffer_cells": ridge_bundle["splits"]["spatial_carabanchel"]["buffer_cells"],
                 }, ensure_ascii=False, indent=2))
-            for name in (METRICS_FILENAME, IMPORTANCE_FILENAME, ERRORS_FILENAME, MODELS_FILENAME):
-                (out / name).replace(root / name)
-                print(root / name, flush=True)
+            destinations = (
+                METRICS_DIR / METRICS_FILENAME,
+                METRICS_DIR / IMPORTANCE_FILENAME,
+                METRICS_DIR / ERRORS_FILENAME,
+                MODELS_DIR / MODELS_FILENAME,
+            )
+            for destination in destinations:
+                (out / destination.name).replace(destination)
+                print(destination, flush=True)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ from matplotlib.collections import LineCollection, PolyCollection
 from matplotlib.colors import PowerNorm
 from matplotlib.patches import Patch
 
+from project_paths import MAPS_DIR, METRICS_DIR, REFERENCE_DIR
+
 
 MAP_FILENAME = "madrid_stage4_error_map_h3_8.png"
 ERRORS_FILENAME = "madrid_stage4_errors_h3_8_2024Q2.csv"
@@ -125,13 +127,14 @@ def add_city_labels(axis, districts):
                       zorder=5, clip_on=True)
 
 
-def draw_map(root):
-    raw = json.loads((root / DISTRICTS_FILENAME).read_text(encoding="utf-8-sig"))
+def draw_map():
+    MAPS_DIR.mkdir(parents=True, exist_ok=True)
+    raw = json.loads((REFERENCE_DIR / DISTRICTS_FILENAME).read_text(encoding="utf-8-sig"))
     districts = {
         item["properties"]["COD_DIS_TX"]: (item["properties"]["NOMBRE"], shape(item["geometry"]))
         for item in raw["features"]
     }
-    with (root / ERRORS_FILENAME).open(newline="", encoding="utf-8") as file:
+    with (METRICS_DIR / ERRORS_FILENAME).open(newline="", encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
     chronological = [row for row in rows if row["split"] == "chronological"]
     spatial = [row for row in rows if row["split"] == "spatial_carabanchel"]
@@ -200,13 +203,13 @@ def draw_map(root):
     colorbar.outline.set_visible(False)
     fig.text(0.055, 0.037, "Границы районов · Ayuntamiento de Madrid", fontsize=9, color="#526373")
 
-    with tempfile.TemporaryDirectory(dir=root, prefix="madrid-map-") as directory:
+    with tempfile.TemporaryDirectory(dir=MAPS_DIR, prefix="madrid-map-") as directory:
         temporary = Path(directory) / MAP_FILENAME
         fig.savefig(temporary, dpi=220, facecolor=fig.get_facecolor())
-        temporary.replace(root / MAP_FILENAME)
+        temporary.replace(MAPS_DIR / MAP_FILENAME)
     plt.close(fig)
-    print(root / MAP_FILENAME)
+    print(MAPS_DIR / MAP_FILENAME)
 
 
 if __name__ == "__main__":
-    draw_map(Path(__file__).resolve().parent)
+    draw_map()

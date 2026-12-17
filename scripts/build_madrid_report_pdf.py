@@ -1,6 +1,6 @@
 """Собрать PDF-версию отчёта из README.md через headless Chromium/Edge.
 
-Запуск: py build_madrid_report_pdf.py. Требуется установленный Microsoft Edge,
+Запуск: py scripts/build_madrid_report_pdf.py. Требуется установленный Microsoft Edge,
 Google Chrome или Chromium; Python-зависимости не нужны. Markdown
 преобразуется в HTML встроенным конвертером (заголовки, таблицы, списки,
 ссылки, изображения, блоки кода), после чего браузер печатает его в
@@ -16,9 +16,11 @@ import subprocess
 import tempfile
 from urllib.parse import urljoin
 
+from project_paths import PDF_DIR, PROJECT_ROOT
+
 
 README_FILENAME = "README.md"
-OUTPUT_PDF = Path("output") / "pdf" / "madrid_traffic_lab3.pdf"
+OUTPUT_PDF = PDF_DIR / "madrid_traffic_lab3.pdf"
 REPOSITORY_FILES = "https://github.com/Dojyaa-n/madrid-traffic-h3-lab3/blob/main/"
 
 
@@ -341,20 +343,18 @@ def print_pdf(browser, html_path, pdf_path, profile_dir):
 
 
 def main():
-    root = Path(__file__).resolve().parent
-    markdown_text = (root / README_FILENAME).read_text(encoding="utf-8")
-    document = build_html(markdown_text, root.as_uri() + "/")
+    markdown_text = (PROJECT_ROOT / README_FILENAME).read_text(encoding="utf-8")
+    document = build_html(markdown_text, PROJECT_ROOT.as_uri() + "/")
     browser = find_browser()
-    output_pdf = root / OUTPUT_PDF
-    output_pdf.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root, prefix="madrid-pdf-") as workdir:
+    OUTPUT_PDF.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=PDF_DIR, prefix="madrid-pdf-") as workdir:
         work = Path(workdir)
         html_path = work / "report.html"
         html_path.write_text(document, encoding="utf-8")
         pdf_path = work / OUTPUT_PDF.name
         print_pdf(browser, html_path, pdf_path, work / "browser-profile")
-        pdf_path.replace(output_pdf)
-    print(output_pdf)
+        pdf_path.replace(OUTPUT_PDF)
+    print(OUTPUT_PDF)
 
 
 if __name__ == "__main__":

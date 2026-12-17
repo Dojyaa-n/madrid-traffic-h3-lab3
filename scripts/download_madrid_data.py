@@ -6,6 +6,8 @@ import shutil
 import tempfile
 from urllib.request import Request, urlopen
 
+from project_paths import RAW_DIR
+
 
 PORTAL = "https://datos.madrid.es/dataset"
 MEASUREMENTS = "208627-0-transporte-ptomedida-historico"
@@ -50,18 +52,18 @@ def get_file(url, destination, expected):
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
     for month, (archive_id, archive_sha, sensors_id, sensors_sha) in SOURCES.items():
         archive = f"208627-{archive_id}-transporte-ptomedida-historico"
         sensors = f"202468-{sensors_id}-intensidad-trafico"
         get_file(
             f"{PORTAL}/{MEASUREMENTS}/resource/{archive}-zip/download/{archive}.zip",
-            root / f"madrid_traffic_measurements_{month}.zip",
+            RAW_DIR / f"madrid_traffic_measurements_{month}.zip",
             archive_sha,
         )
         get_file(
             f"{PORTAL}/{LOCATIONS}/resource/{sensors}-csv/download/{sensors}.csv",
-            root / f"madrid_traffic_sensor_locations_{month}.csv",
+            RAW_DIR / f"madrid_traffic_sensor_locations_{month}.csv",
             sensors_sha,
         )
 

@@ -1,6 +1,6 @@
 """Первый этап лабораторной по Мадриду. Python 3.13, duckdb 1.4.4 и h3 4.5.1.
 
-Запуск: py build_madrid_h3_stage1.py
+Запуск: py scripts/build_madrid_h3_stage1.py
 Входные архивы, координаты датчиков и опорные точки читаются рядом со скриптом.
 Результат: одна строка на пару H3-8 × час, для ячеек с валидными замерами
 хотя бы один раз за квартал. Время начала часа дано в Europe/Madrid (UTC+02:00
@@ -28,6 +28,8 @@ import zipfile
 import duckdb
 import h3
 
+from project_paths import PROCESSED_DIR, RAW_DIR, REFERENCE_DIR
+
 
 MONTH_BOUNDARIES = tuple(datetime(2024, month, 1) for month in range(4, 8))
 H3_RESOLUTION = 8
@@ -51,10 +53,10 @@ def load_sensor_coordinates(path):
     return sensors
 
 
-def sensor_coordinates_for_month(root, start):
+def sensor_coordinates_for_month(raw_dir, start):
     coordinates = {}
     for month in MONTH_BOUNDARIES[:-1]:
-        path = root / f"madrid_traffic_sensor_locations_{month:%Y-%m}.csv"
+        path = raw_dir / f"madrid_traffic_sensor_locations_{month:%Y-%m}.csv"
         current = load_sensor_coordinates(path)
         coordinates.update(current)
         if month == start:
@@ -62,10 +64,10 @@ def sensor_coordinates_for_month(root, start):
     raise ValueError(f"Unsupported measurement month {start:%Y-%m}")
 
 
-def aggregate_month(db, root, scratch, start, stop):
+def aggregate_month(db, raw_dir, scratch, start, stop):
     month = start.strftime("%Y-%m")
-    sensors, current_sensors = sensor_coordinates_for_month(root, start)
-    archive_path = root / f"madrid_traffic_measurements_{month}.zip"
+    sensors, current_sensors = sensor_coordinates_for_month(raw_dir, start)
+    archive_path = raw_dir / f"madrid_traffic_measurements_{month}.zip"
     with zipfile.ZipFile(archive_path) as archive:
         members = [name for name in archive.namelist() if name.lower().endswith(".csv")]
         if len(members) != 1:
@@ -221,7 +223,7 @@ def export_grid(db, output_path, scratch_output):
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="madrid-stage1-") as temp_dir:
         scratch = Path(temp_dir)
         with duckdb.connect(config={
@@ -236,11 +238,11 @@ def main():
                 )
             """)
             for start, stop in zip(MONTH_BOUNDARIES, MONTH_BOUNDARIES[1:]):
-                aggregate_month(db, root, scratch / "measurements.csv", start, stop)
-            add_cell_distances(db, root / POINTS_FILENAME)
+                aggregate_month(db, RAW_DIR, scratch / "measurements.csv", start, stop)
+            add_cell_distances(db, REFERENCE_DIR / POINTS_FILENAME)
             # Place the temporary export beside the result for an atomic replacement.
-            with tempfile.TemporaryDirectory(dir=root, prefix="madrid-grid-") as output_dir:
-                export_grid(db, root / OUTPUT_FILENAME, Path(output_dir) / OUTPUT_FILENAME)
+            with tempfile.TemporaryDirectory(dir=PROCESSED_DIR, prefix="madrid-grid-") as output_dir:
+                export_grid(db, PROCESSED_DIR / OUTPUT_FILENAME, Path(output_dir) / OUTPUT_FILENAME)
 
 
 if __name__ == "__main__":

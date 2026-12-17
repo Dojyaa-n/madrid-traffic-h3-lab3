@@ -10,6 +10,8 @@ from branca.colormap import LinearColormap
 import folium
 import h3
 
+from project_paths import MAPS_DIR, METRICS_DIR, PROCESSED_DIR, REFERENCE_DIR
+
 
 INTENSITY_HTML = "madrid_intensity_map_h3_8.html"
 ERROR_HTML = "madrid_stage4_error_map_h3_8.html"
@@ -29,9 +31,9 @@ def feature(cell, properties):
     return {"type": "Feature", "properties": properties, "geometry": cell_polygon(cell)}
 
 
-def city_mean_intensity(root):
+def city_mean_intensity():
     sums, counts = {}, {}
-    with (root / GRID_FILENAME).open(encoding="utf-8", newline="") as file:
+    with (PROCESSED_DIR / GRID_FILENAME).open(encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):
             value = row["traffic_intensity_veh_h"]
             if value == "":
@@ -42,8 +44,8 @@ def city_mean_intensity(root):
     return {cell: sums[cell] / counts[cell] for cell in sorted(sums)}
 
 
-def district_layer(root):
-    districts = json.loads((root / DISTRICTS_FILENAME).read_text(encoding="utf-8-sig"))
+def district_layer():
+    districts = json.loads((REFERENCE_DIR / DISTRICTS_FILENAME).read_text(encoding="utf-8-sig"))
     return folium.GeoJson(
         districts,
         name="Границы районов",
@@ -57,8 +59,8 @@ def district_layer(root):
     )
 
 
-def intensity_map(root):
-    means = city_mean_intensity(root)
+def intensity_map():
+    means = city_mean_intensity()
     vmax = 100.0 * math.ceil(max(means.values()) / 100.0)
     scale = LinearColormap(
         colors=["#ffffd9", "#c7e9b4", "#7fcdbb", "#41b6c4", "#1d91c0", "#225ea8", "#081d58"],
@@ -98,7 +100,7 @@ def intensity_map(root):
         ),
     )
     layer.add_to(map_)
-    district_layer(root).add_to(map_)
+    district_layer().add_to(map_)
     scale.add_to(map_)
     folium.LayerControl(collapsed=False).add_to(map_)
     map_.get_root().html.add_child(folium.Element(
@@ -111,8 +113,8 @@ def intensity_map(root):
     return map_
 
 
-def error_map(root):
-    with (root / ERRORS_FILENAME).open(encoding="utf-8", newline="") as file:
+def error_map():
+    with (METRICS_DIR / ERRORS_FILENAME).open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
     chronological = [row for row in rows if row["split"] == "chronological"]
     spatial = [row for row in rows if row["split"] == "spatial_carabanchel"]
@@ -171,7 +173,7 @@ def error_map(root):
 
     make_layer(chronological, "Хронологический тест (полная модель)", True).add_to(map_)
     make_layer(spatial, "Карабанчель (пространственный тест, полная модель)", False).add_to(map_)
-    district_layer(root).add_to(map_)
+    district_layer().add_to(map_)
     scale.add_to(map_)
     folium.LayerControl(collapsed=False).add_to(map_)
     map_.get_root().html.add_child(folium.Element(
@@ -185,18 +187,18 @@ def error_map(root):
 
 
 def main():
-    root = Path(__file__).resolve().parent
-    with tempfile.TemporaryDirectory(dir=root, prefix="madrid-html-") as out_dir:
+    MAPS_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=MAPS_DIR, prefix="madrid-html-") as out_dir:
         output = Path(out_dir)
         targets = {
-            INTENSITY_HTML: intensity_map(root),
-            ERROR_HTML: error_map(root),
+            INTENSITY_HTML: intensity_map(),
+            ERROR_HTML: error_map(),
         }
         for name, map_ in targets.items():
             map_.save(str(output / name))
         for name in targets:
-            (output / name).replace(root / name)
-            print(root / name)
+            (output / name).replace(MAPS_DIR / name)
+            print(MAPS_DIR / name)
 
 
 if __name__ == "__main__":

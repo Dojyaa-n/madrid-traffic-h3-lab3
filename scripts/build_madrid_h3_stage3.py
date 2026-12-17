@@ -1,6 +1,6 @@
 """Сравнение трёх способов валидации базового почасового прогноза.
 
-Запуск — py build_madrid_h3_stage3.py. Используются зависимости второго этапа,
+Запуск — py scripts/build_madrid_h3_stage3.py. Используются зависимости второго этапа,
 scikit-learn 1.7.2 и Shapely 2.1.2.
 
 Случайное разбиение — 80/20 по строкам с измеренной целью, seed 42. Все цели
@@ -38,6 +38,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import build_madrid_h3_stage2 as stage2
+
+from project_paths import METRICS_DIR, MODELS_DIR, PROCESSED_DIR, REFERENCE_DIR
 
 
 BOUNDARY_FILENAME = "madrid_carabanchel_boundary.geojson"
@@ -199,7 +201,8 @@ def evaluate(db, split):
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    METRICS_DIR.mkdir(parents=True, exist_ok=True)
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
     scores, models = [], {}
     with tempfile.TemporaryDirectory(prefix="madrid-stage3-") as scratch:
         for split in SPLITS:
@@ -209,9 +212,9 @@ def main():
                 "memory_limit": "2GB",
                 "temp_directory": str(Path(scratch) / split),
             }) as db:
-                stage2.load_hourly_grid(db, root / stage2.INPUT_FILENAME)
+                stage2.load_hourly_grid(db, PROCESSED_DIR / stage2.INPUT_FILENAME)
                 if split == "spatial_carabanchel":
-                    test_cells, buffer_cells = carabanchel_cells(db, root / BOUNDARY_FILENAME)
+                    test_cells, buffer_cells = carabanchel_cells(db, REFERENCE_DIR / BOUNDARY_FILENAME)
                 else:
                     test_cells, buffer_cells = [], []
                 assign_split(db, split, test_cells, buffer_cells)
@@ -225,7 +228,7 @@ def main():
                 }
                 print(json.dumps(result, ensure_ascii=False), flush=True)
 
-    with tempfile.TemporaryDirectory(dir=root, prefix="madrid-validation-") as output_dir:
+    with tempfile.TemporaryDirectory(dir=METRICS_DIR, prefix="madrid-validation-") as output_dir:
         metrics_path = Path(output_dir) / METRICS_FILENAME
         models_path = Path(output_dir) / MODELS_FILENAME
         with metrics_path.open("w", encoding="utf-8", newline="") as file:
@@ -237,8 +240,8 @@ def main():
             "random_seed": RANDOM_SEED, "random_test_fraction": TEST_FRACTION,
             "chronological_cutoff": CHRONOLOGICAL_CUTOFF, "splits": models,
         }, models_path, compress=3)
-        metrics_path.replace(root / METRICS_FILENAME)
-        models_path.replace(root / MODELS_FILENAME)
+        metrics_path.replace(METRICS_DIR / METRICS_FILENAME)
+        models_path.replace(MODELS_DIR / MODELS_FILENAME)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Описательные статистики автокорреляции и baseline-прогноз для отчёта.
 
-Запуск: py build_madrid_baseline_stats.py. Читает
+Запуск: py scripts/build_madrid_baseline_stats.py. Читает
 madrid_h3_8_hourly_features_2024Q2.csv и madrid_h3_8_hourly_2024Q2.csv,
 сохраняет JSON с временной и пространственной корреляцией цели и метриками
 наивных прогнозов по предыдущему часу и тому же часу предыдущей недели.
@@ -13,6 +13,8 @@ import tempfile
 import duckdb
 import h3
 
+from project_paths import METRICS_DIR, PROCESSED_DIR
+
 
 FEATURES_FILENAME = "madrid_h3_8_hourly_features_2024Q2.csv"
 GRID_FILENAME = "madrid_h3_8_hourly_2024Q2.csv"
@@ -24,8 +26,8 @@ def sql_path(path):
     return str(path).replace("\\", "/").replace("'", "''")
 
 
-def temporal_stats(db, root):
-    source = sql_path(root / FEATURES_FILENAME)
+def temporal_stats(db):
+    source = sql_path(PROCESSED_DIR / FEATURES_FILENAME)
     db.execute(f"""
         CREATE TEMP TABLE features AS
         SELECT h3_cell, hour_start_madrid,
@@ -84,8 +86,8 @@ def temporal_stats(db, root):
     }
 
 
-def spatial_stats(db, root):
-    source = sql_path(root / GRID_FILENAME)
+def spatial_stats(db):
+    source = sql_path(PROCESSED_DIR / GRID_FILENAME)
     db.execute(f"""
         CREATE TEMP TABLE grid AS
         SELECT h3_cell, hour_start_madrid,
@@ -127,7 +129,7 @@ def spatial_stats(db, root):
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    METRICS_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="madrid-stats-") as workdir:
         with duckdb.connect(config={
             "threads": 6,
@@ -135,17 +137,17 @@ def main():
             "temp_directory": str(Path(workdir) / "duckdb"),
         }) as db:
             result = {
-                "temporal": temporal_stats(db, root),
-                "spatial": spatial_stats(db, root),
+                "temporal": temporal_stats(db),
+                "spatial": spatial_stats(db),
             }
-    with tempfile.TemporaryDirectory(dir=root, prefix="madrid-stats-out-") as out_dir:
+    with tempfile.TemporaryDirectory(dir=METRICS_DIR, prefix="madrid-stats-out-") as out_dir:
         target = Path(out_dir) / OUTPUT_FILENAME
         target.write_text(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        target.replace(root / OUTPUT_FILENAME)
-    print(root / OUTPUT_FILENAME)
+        target.replace(METRICS_DIR / OUTPUT_FILENAME)
+    print(METRICS_DIR / OUTPUT_FILENAME)
 
 
 if __name__ == "__main__":

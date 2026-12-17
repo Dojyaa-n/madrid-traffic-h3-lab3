@@ -1,6 +1,6 @@
 """Диагностика ячейки Монклоа-Аравака 88390cb1a9fffff для отчёта.
 
-Запуск: py build_madrid_moncloa_diagnostics.py. Читает stage-1 сетку,
+Запуск: py scripts/build_madrid_moncloa_diagnostics.py. Читает stage-1 сетку,
 итоговые ошибки stage 4 и исходные архивы замеров, чтобы сохранить
 воспроизводимый JSON с диагностикой режима датчиков и верхнего дециля.
 """
@@ -18,6 +18,8 @@ import h3
 
 from build_madrid_h3_stage1 import H3_RESOLUTION, sensor_coordinates_for_month
 
+from project_paths import METRICS_DIR, PROCESSED_DIR, RAW_DIR
+
 
 CELL = "88390cb1a9fffff"
 OUTPUT_FILENAME = "madrid_stage4_moncloa_diagnostics_2024Q2.json"
@@ -30,8 +32,8 @@ PERIODS = (
 )
 
 
-def read_raw_month(db, root, scratch, sensor_ids, start, stop):
-    archive_path = root / f"madrid_traffic_measurements_{start:%Y-%m}.zip"
+def read_raw_month(db, scratch, sensor_ids, start, stop):
+    archive_path = RAW_DIR / f"madrid_traffic_measurements_{start:%Y-%m}.zip"
     with zipfile.ZipFile(archive_path) as archive:
         members = [name for name in archive.namelist() if name.lower().endswith(".csv")]
         if len(members) != 1:
@@ -76,9 +78,9 @@ def read_raw_month(db, root, scratch, sensor_ids, start, stop):
     return rows
 
 
-def cell_grid_summary(root):
+def cell_grid_summary():
     train_values, test_values = [], []
-    with (root / "madrid_h3_8_hourly_2024Q2.csv").open(encoding="utf-8", newline="") as file:
+    with (PROCESSED_DIR / "madrid_h3_8_hourly_2024Q2.csv").open(encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):
             if row["h3_cell"] != CELL or row["traffic_intensity_veh_h"] == "":
                 continue
@@ -103,8 +105,8 @@ def cell_grid_summary(root):
     }
 
 
-def error_summary(root):
-    with (root / "madrid_stage4_errors_h3_8_2024Q2.csv").open(
+def error_summary():
+    with (METRICS_DIR / "madrid_stage4_errors_h3_8_2024Q2.csv").open(
         encoding="utf-8", newline=""
     ) as file:
         row = next(
@@ -129,7 +131,7 @@ def error_summary(root):
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    METRICS_DIR.mkdir(parents=True, exist_ok=True)
     sensor_rows = []
     with tempfile.TemporaryDirectory(prefix="madrid-moncloa-") as workdir:
         scratch = Path(workdir) / "measurements.csv"
@@ -139,14 +141,14 @@ def main():
             "temp_directory": str(Path(workdir) / "duckdb"),
         }) as db:
             for period, start, stop in PERIODS:
-                coordinates, _ = sensor_coordinates_for_month(root, start.replace(day=1))
+                coordinates, _ = sensor_coordinates_for_month(RAW_DIR, start.replace(day=1))
                 sensor_ids = {
                     sensor_id for sensor_id, point in coordinates.items()
                     if h3.latlng_to_cell(*point, H3_RESOLUTION) == CELL
                 }
                 if not sensor_ids:
                     continue
-                month_rows = read_raw_month(db, root, scratch, sensor_ids, start, stop)
+                month_rows = read_raw_month(db, scratch, sensor_ids, start, stop)
                 for sensor_id, tipo_elem, valid_rows, hours, mean, first_positive in month_rows:
                     sensor_rows.append({
                         "period": period,
@@ -161,18 +163,18 @@ def main():
                     })
     result = {
         "h3_cell": CELL,
-        **cell_grid_summary(root),
-        "errors": error_summary(root),
+        **cell_grid_summary(),
+        "errors": error_summary(),
         "sensor_period_means": sensor_rows,
     }
-    with tempfile.TemporaryDirectory(dir=root, prefix="madrid-moncloa-out-") as out_dir:
+    with tempfile.TemporaryDirectory(dir=METRICS_DIR, prefix="madrid-moncloa-out-") as out_dir:
         target = Path(out_dir) / OUTPUT_FILENAME
         target.write_text(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        target.replace(root / OUTPUT_FILENAME)
-    print(root / OUTPUT_FILENAME)
+        target.replace(METRICS_DIR / OUTPUT_FILENAME)
+    print(METRICS_DIR / OUTPUT_FILENAME)
 
 
 if __name__ == "__main__":

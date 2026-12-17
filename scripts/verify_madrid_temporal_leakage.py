@@ -1,6 +1,6 @@
 """Проверка отсутствия временной утечки в признаках Мадрида.
 
-Запуск: py verify_madrid_temporal_leakage.py. Использует stage-1 сетку
+Запуск: py scripts/verify_madrid_temporal_leakage.py. Использует stage-1 сетку
 madrid_h3_8_hourly_2024Q2.csv и функции build_madrid_h3_stage2.
 Цели и история с момента CUTOFF_LOCAL и далее заменяются детерминированной
 функцией, после чего признаки строятся заново. Все признаки на строках до
@@ -16,6 +16,8 @@ import tempfile
 import duckdb
 
 import build_madrid_h3_stage2 as stage2
+
+from project_paths import METRICS_DIR, PROCESSED_DIR
 
 
 OUTPUT_FILENAME = "madrid_temporal_leakage_test_2024Q2.json"
@@ -64,14 +66,14 @@ def count_differences(db, columns, cutoff):
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    METRICS_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="madrid-leakage-") as workdir:
         with duckdb.connect(config={
             "threads": 6,
             "memory_limit": "2GB",
             "temp_directory": str(Path(workdir) / "duckdb"),
         }) as db:
-            rows, cells, hours = stage2.load_hourly_grid(db, root / stage2.INPUT_FILENAME)
+            rows, cells, hours = stage2.load_hourly_grid(db, PROCESSED_DIR / stage2.INPUT_FILENAME)
             stage2.build_features(db)
             snapshot_features(db, "features_before", rows)
             columns = [
@@ -134,15 +136,15 @@ def main():
             if not result["passed"]:
                 raise ValueError("Temporal leakage test failed; inspect feature differences.")
 
-            with tempfile.TemporaryDirectory(dir=root, prefix="madrid-leakage-out-") as out_dir:
+            with tempfile.TemporaryDirectory(dir=METRICS_DIR, prefix="madrid-leakage-out-") as out_dir:
                 target = Path(out_dir) / OUTPUT_FILENAME
                 target.write_text(
                     json.dumps(result, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8",
                 )
-                target.replace(root / OUTPUT_FILENAME)
+                target.replace(METRICS_DIR / OUTPUT_FILENAME)
     print(f"Temporal leakage test passed: {before_rows:,} rows x {len(columns)} columns identical")
-    print(root / OUTPUT_FILENAME)
+    print(METRICS_DIR / OUTPUT_FILENAME)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Пространственно-временные признаки для почасового прогноза в Мадриде.
 
-Запуск — py build_madrid_h3_stage2.py. Требуются duckdb 1.4.4 и h3 4.5.1.
+Запуск — py scripts/build_madrid_h3_stage2.py. Требуются duckdb 1.4.4 и h3 4.5.1.
 Строка с временем t прогнозирует интенсивность часа [t, t+1). Измерения
 до t считаются доступными к началу этого часа. Календарь в местном времени.
 Лаги и соседи используют абсолютное время с часовым шагом.
@@ -21,6 +21,8 @@ import tempfile
 
 import duckdb
 import h3
+
+from project_paths import PROCESSED_DIR
 
 
 INPUT_FILENAME = "madrid_h3_8_hourly_2024Q2.csv"
@@ -151,21 +153,20 @@ def build_features(db):
 
 
 def main():
-    root = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="madrid-stage2-") as scratch:
         with duckdb.connect(config={
             "threads": min(os.cpu_count() or 1, 6),
             "memory_limit": "2GB",
             "temp_directory": str(Path(scratch) / "duckdb"),
         }) as db:
-            rows, cells, hours = load_hourly_grid(db, root / INPUT_FILENAME)
+            rows, cells, hours = load_hourly_grid(db, PROCESSED_DIR / INPUT_FILENAME)
             build_features(db)
-            with tempfile.TemporaryDirectory(dir=root, prefix="madrid-features-") as output_dir:
+            with tempfile.TemporaryDirectory(dir=PROCESSED_DIR, prefix="madrid-features-") as output_dir:
                 temporary_output = Path(output_dir) / OUTPUT_FILENAME
                 db.table("feature_grid").write_csv(str(temporary_output), header=True)
-                temporary_output.replace(root / OUTPUT_FILENAME)
+                temporary_output.replace(PROCESSED_DIR / OUTPUT_FILENAME)
     print(f"{cells:,} H3 cells x {hours:,} hours = {rows:,} rows")
-    print(root / OUTPUT_FILENAME)
+    print(PROCESSED_DIR / OUTPUT_FILENAME)
 
 
 if __name__ == "__main__":
