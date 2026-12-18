@@ -69,8 +69,9 @@ CATBOOST_PARAMS = {
 CATBOOST_PARAMS_BY_SPLIT = {
     "random": {**CATBOOST_PARAMS, "depth": 8},
     "chronological": {**CATBOOST_PARAMS, "depth": 8},
-    "spatial_carabanchel": {**CATBOOST_PARAMS, "depth": 4},
+    s3.COLD_START: {**CATBOOST_PARAMS, "depth": 4},
 }
+CATBOOST_PARAMS_BY_SPLIT[s3.TRANSFER_WITH_HISTORY] = CATBOOST_PARAMS_BY_SPLIT[s3.COLD_START]
 
 
 def load_districts(path):
@@ -179,14 +180,12 @@ def evaluate_split(db, scratch, split, saved, districts):
     s2.load_hourly_grid(db, PROCESSED_DIR / s2.INPUT_FILENAME)
     test_cells, buffer_cells = (
         s3.carabanchel_cells(db, REFERENCE_DIR / s3.BOUNDARY_FILENAME)
-        if split == "spatial_carabanchel" else ([], [])
+        if split in s3.SPATIAL_SPLITS else ([], [])
     )
     if test_cells != saved["test_cells"] or buffer_cells != saved["buffer_cells"]:
         raise ValueError(f"{split}: test or buffer cells differ from stage 3.")
     s3.assign_split(db, split, test_cells, buffer_cells)
-    s2.build_features(db)
-    x_train, y_train = s3.model_rows(db, "train")
-    x_test, y_test = s3.model_rows(db, "test")
+    x_train, y_train, x_test, y_test = s3.model_data(db, split)
     test_keys = np.array([cell for (cell,) in db.execute("""
         SELECT h3_cell FROM evaluation_rows WHERE role = 'test' ORDER BY row_id
     """).fetchall()])
@@ -281,8 +280,8 @@ def main():
                     "catboost_parameters_by_split": CATBOOST_PARAMS_BY_SPLIT,
                     "splits": s3.SPLITS, "chronological_cutoff": s3.CHRONOLOGICAL_CUTOFF,
                     "random_seed": s3.RANDOM_SEED, "random_test_fraction": s3.TEST_FRACTION,
-                    "spatial_test_cells": ridge_bundle["splits"]["spatial_carabanchel"]["test_cells"],
-                    "spatial_buffer_cells": ridge_bundle["splits"]["spatial_carabanchel"]["buffer_cells"],
+                    "spatial_test_cells": ridge_bundle["splits"][s3.COLD_START]["test_cells"],
+                    "spatial_buffer_cells": ridge_bundle["splits"][s3.COLD_START]["buffer_cells"],
                 }, ensure_ascii=False, indent=2))
             destinations = (
                 METRICS_DIR / METRICS_FILENAME,

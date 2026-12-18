@@ -82,7 +82,7 @@ def build_temporal_features(db):
     window_definitions = ",\n            ".join(windows)
 
     db.execute(f"""
-        CREATE TEMP TABLE temporal_features AS
+        CREATE OR REPLACE TEMP TABLE temporal_features AS
         WITH calendar AS (
             SELECT *, hour(local_time) AS hour_of_day,
                 isodow(local_time) - 1 AS day_of_week, month(local_time) AS month
@@ -116,7 +116,7 @@ def build_neighbor_features(db):
         for neighbor in sorted(cells.intersection(h3.grid_ring(cell, ring)))
     ]
     db.execute("""
-        CREATE TEMP TABLE neighbor_edges (
+        CREATE OR REPLACE TEMP TABLE neighbor_edges (
             h3_cell VARCHAR, neighbor_cell VARCHAR, ring INTEGER,
             PRIMARY KEY (h3_cell, neighbor_cell)
         )
@@ -126,7 +126,7 @@ def build_neighbor_features(db):
 
     # Stage 1 exports six decimal places. Sum at that precision before dividing.
     db.execute("""
-        CREATE TEMP TABLE neighbor_features AS
+        CREATE OR REPLACE TEMP TABLE neighbor_features AS
         SELECT e.h3_cell, h.hour_utc + INTERVAL 1 HOUR AS hour_utc,
             round(avg(h.history_intensity_veh_h::DECIMAL(18, 6)) FILTER (WHERE e.ring = 1), 8)
                 AS intensity_h3_ring1_lag_1h,
@@ -143,7 +143,7 @@ def build_features(db):
     build_temporal_features(db)
     build_neighbor_features(db)
     db.execute("""
-        CREATE TEMP VIEW feature_grid AS
+        CREATE OR REPLACE TEMP VIEW feature_grid AS
         SELECT t.* EXCLUDE (hour_utc),
             n.intensity_h3_ring1_lag_1h, n.intensity_h3_ring2_lag_1h
         FROM temporal_features t

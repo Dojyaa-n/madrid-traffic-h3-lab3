@@ -161,7 +161,8 @@ def evaluate_on_test(db, trials):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=s3.SPLITS, default="chronological")
+    tuning_splits = tuple(split for split in s3.SPLITS if split != s3.TRANSFER_WITH_HISTORY)
+    parser.add_argument("--split", choices=tuning_splits, default="chronological")
     split = parser.parse_args().split
     with tempfile.TemporaryDirectory(prefix="madrid-tuning-") as scratch:
         if split != "chronological":

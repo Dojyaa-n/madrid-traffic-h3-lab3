@@ -1,4 +1,4 @@
-"""Сравнение трёх способов валидации базового почасового прогноза.
+"""Сравнение сценариев валидации базового почасового прогноза.
 
 Запуск — py scripts/build_madrid_h3_stage3.py. Используются зависимости второго этапа,
 scikit-learn 1.7.2 и Shapely 2.1.2.
@@ -14,9 +14,10 @@ scikit-learn 1.7.2 и Shapely 2.1.2.
 Пространственное разбиение — тест на ячейках, целиком лежащих в Карабанчеле.
 Пограничные ячейки образуют буфер и исключаются из обучения и теста. Цели
 теста и буфера скрыты из истории всех ячеек, поэтому локальная история
-отсутствует у тестовых ячеек: проверяется сценарий холодного старта на
-незнакомом районе, а не пространственный перенос с доступной историей.
-Обучение и тест относятся к одному кварталу.
+отсутствует у тестовых ячеек в сценарии A (холодный старт).
+В сценарии B (перенос с историей) состав выборок и обучающие признаки те же.
+При прогнозе доступны завершившиеся часы тестовых ячеек. История буфера
+скрыта в обоих сценариях. Обучение и тест относятся к одному кварталу.
 """
 
 import csv
@@ -50,13 +51,17 @@ RANDOM_SEED = 42
 TEST_FRACTION = 0.20
 CHRONOLOGICAL_CUTOFF = "2024-06-13T00:00:00+02:00"
 RIDGE_ALPHA = 1.0
-SPLITS = ("random", "chronological", "spatial_carabanchel")
+COLD_START = "spatial_carabanchel"
+TRANSFER_WITH_HISTORY = "spatial_carabanchel_with_history"
+SPATIAL_SPLITS = (COLD_START, TRANSFER_WITH_HISTORY)
+SPLITS = ("random", "chronological", *SPATIAL_SPLITS)
 # Выбраны на внутренней валидации соответствующего разбиения.
 RIDGE_ALPHA_BY_SPLIT = {
     "random": 100.0,
     "chronological": 1000.0,
-    "spatial_carabanchel": 0.01,
+    COLD_START: 0.01,
 }
+RIDGE_ALPHA_BY_SPLIT[TRANSFER_WITH_HISTORY] = RIDGE_ALPHA_BY_SPLIT[COLD_START]
 FEATURES = (
     "cell_latitude", "cell_longitude",
     "distance_to_puerta_del_sol_m", "distance_to_m30_junction_m",
@@ -116,7 +121,7 @@ def assign_split(db, split, test_cells, buffer_cells):
         db.execute("""
             UPDATE evaluation_rows SET role = 'test' WHERE hour_utc >= ?::TIMESTAMPTZ
         """, [CHRONOLOGICAL_CUTOFF])
-    elif split == "spatial_carabanchel":
+    elif split in SPATIAL_SPLITS:
         db.execute("""
             UPDATE evaluation_rows SET role = 'test' WHERE h3_cell IN (SELECT unnest(?::VARCHAR[]))
         """, [test_cells])
@@ -180,10 +185,23 @@ def ridge_pipeline(alpha):
     )
 
 
-def evaluate(db, split):
+def model_data(db, split):
     stage2.build_features(db)
     x_train, y_train = model_rows(db, "train")
+    if split == TRANSFER_WITH_HISTORY:
+        # Restore test measurements only after materializing the masked training data.
+        db.execute("""
+            UPDATE hourly_grid g SET history_intensity_veh_h = g.traffic_intensity_veh_h
+            FROM evaluation_rows e
+            WHERE g.h3_cell = e.h3_cell AND g.hour_utc = e.hour_utc AND e.role = 'test'
+        """)
+        stage2.build_features(db)
     x_test, y_test = model_rows(db, "test")
+    return x_train, y_train, x_test, y_test
+
+
+def evaluate(db, split):
+    x_train, y_train, x_test, y_test = model_data(db, split)
     model = ridge_pipeline(RIDGE_ALPHA_BY_SPLIT[split])
     model.fit(x_train, y_train)
     estimates = model.predict(x_test)
@@ -232,7 +250,7 @@ def main():
                 "temp_directory": str(Path(scratch) / split),
             }) as db:
                 stage2.load_hourly_grid(db, PROCESSED_DIR / stage2.INPUT_FILENAME)
-                if split == "spatial_carabanchel":
+                if split in SPATIAL_SPLITS:
                     test_cells, buffer_cells = carabanchel_cells(db, REFERENCE_DIR / BOUNDARY_FILENAME)
                 else:
                     test_cells, buffer_cells = [], []
