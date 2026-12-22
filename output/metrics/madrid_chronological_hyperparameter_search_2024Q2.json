@@ -136,6 +136,131 @@
         }
       }
     },
+    "gwr": {
+      "candidates": [
+        {
+          "parameters": {
+            "bandwidth_km": 4.0
+          },
+          "fold_rmse_veh_h": [
+            73.78380313832052,
+            76.85442305183172,
+            76.71191408934415
+          ],
+          "mean_validation_rmse_veh_h": 75.78338009316546
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 0.5
+          },
+          "fold_rmse_veh_h": [
+            70.7693212224274,
+            74.39213515850622,
+            75.2772207247533
+          ],
+          "mean_validation_rmse_veh_h": 73.47955903522897
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 1.0
+          },
+          "fold_rmse_veh_h": [
+            72.03638581695205,
+            75.14216644684889,
+            74.6683403410413
+          ],
+          "mean_validation_rmse_veh_h": 73.94896420161409
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 2.0
+          },
+          "fold_rmse_veh_h": [
+            73.04044908801377,
+            76.06468141566714,
+            75.73583693031001
+          ],
+          "mean_validation_rmse_veh_h": 74.94698914466365
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 8.0
+          },
+          "fold_rmse_veh_h": [
+            73.86720474064309,
+            77.02293878192951,
+            76.9384123352512
+          ],
+          "mean_validation_rmse_veh_h": 75.94285195260794
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 16.0
+          },
+          "fold_rmse_veh_h": [
+            73.73021339278925,
+            76.8981123473936,
+            76.85034354925654
+          ],
+          "mean_validation_rmse_veh_h": 75.8262230964798
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 32.0
+          },
+          "fold_rmse_veh_h": [
+            73.6695070765302,
+            76.83698730668038,
+            76.80396856944745
+          ],
+          "mean_validation_rmse_veh_h": 75.77015431755268
+        }
+      ],
+      "baseline": {
+        "parameters": {
+          "bandwidth_km": 4.0
+        },
+        "fold_rmse_veh_h": [
+          73.78380313832052,
+          76.85442305183172,
+          76.71191408934415
+        ],
+        "mean_validation_rmse_veh_h": 75.78338009316546,
+        "test_metrics": {
+          "split": "chronological",
+          "model": "gwr",
+          "variant": "full",
+          "train_rows": 510921,
+          "test_rows": 126058,
+          "feature_count": 21,
+          "rmse_veh_h": 73.13141583069881,
+          "mae_veh_h": 38.70980668509927,
+          "r2": 0.9682635473011794
+        }
+      },
+      "selected": {
+        "parameters": {
+          "bandwidth_km": 0.5
+        },
+        "fold_rmse_veh_h": [
+          70.7693212224274,
+          74.39213515850622,
+          75.2772207247533
+        ],
+        "mean_validation_rmse_veh_h": 73.47955903522897,
+        "test_metrics": {
+          "split": "chronological",
+          "model": "gwr",
+          "variant": "full",
+          "train_rows": 510921,
+          "test_rows": 126058,
+          "feature_count": 21,
+          "rmse_veh_h": 70.64173451398017,
+          "mae_veh_h": 36.75522907551091,
+          "r2": 0.970387632676549
+        }
+      }
+    },
     "catboost": {
       "candidates": [
         {

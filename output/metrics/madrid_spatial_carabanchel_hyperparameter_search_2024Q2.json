@@ -6,6 +6,9 @@
       "district_code": "02",
       "district": "Arganzuela",
       "cells": {
+        "validation": [
+          "88390ca355fffff"
+        ],
         "inner_buffer": [
           "88390ca301fffff",
           "88390ca303fffff",
@@ -20,9 +23,6 @@
           "88390ca357fffff",
           "88390ca35dfffff",
           "88390cb1a3fffff"
-        ],
-        "validation": [
-          "88390ca355fffff"
         ]
       },
       "train_rows": 543169,
@@ -176,6 +176,98 @@
           137.57581656962955
         ],
         "mean_validation_rmse_veh_h": 232.8045576296629
+      }
+    },
+    "gwr": {
+      "candidates": [
+        {
+          "parameters": {
+            "bandwidth_km": 4.0
+          },
+          "fold_rmse_veh_h": [
+            166.52216512801274,
+            391.90318656318254,
+            137.39818122410477
+          ],
+          "mean_validation_rmse_veh_h": 231.94117763843337
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 0.5
+          },
+          "fold_rmse_veh_h": [
+            144.77417948213088,
+            389.24451253073534,
+            228.87516236077556
+          ],
+          "mean_validation_rmse_veh_h": 254.29795145788057
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 1.0
+          },
+          "fold_rmse_veh_h": [
+            165.1552246983239,
+            391.5829626610889,
+            139.9007912237156
+          ],
+          "mean_validation_rmse_veh_h": 232.2129928610428
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 2.0
+          },
+          "fold_rmse_veh_h": [
+            166.6056993264771,
+            391.76440206401236,
+            136.64507377298403
+          ],
+          "mean_validation_rmse_veh_h": 231.67172505449116
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 8.0
+          },
+          "fold_rmse_veh_h": [
+            166.97458141851658,
+            392.9241206286877,
+            137.5213184007287
+          ],
+          "mean_validation_rmse_veh_h": 232.47334014931099
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 16.0
+          },
+          "fold_rmse_veh_h": [
+            167.2786342188499,
+            393.304506321946,
+            137.54977869665282
+          ],
+          "mean_validation_rmse_veh_h": 232.71097307914957
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 32.0
+          },
+          "fold_rmse_veh_h": [
+            167.3717382061197,
+            393.4025641779439,
+            137.56852940571193
+          ],
+          "mean_validation_rmse_veh_h": 232.78094392992514
+        }
+      ],
+      "selected": {
+        "parameters": {
+          "bandwidth_km": 2.0
+        },
+        "fold_rmse_veh_h": [
+          166.6056993264771,
+          391.76440206401236,
+          136.64507377298403
+        ],
+        "mean_validation_rmse_veh_h": 231.67172505449116
       }
     },
     "catboost": {

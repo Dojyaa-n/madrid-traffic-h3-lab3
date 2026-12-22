@@ -119,6 +119,7 @@ def error_summary():
         "test_hours": int(row["test_hours"]),
         "catboost_mae_veh_h": float(row["catboost_mae_veh_h"]),
         "ridge_mae_veh_h": float(row["ridge_mae_veh_h"]),
+        "gwr_mae_veh_h": float(row["gwr_mae_veh_h"]),
         "upper_decile_definition": (
             "per-cell upper decile of observed target over chronological test hours; "
             "bias = prediction minus observed"
@@ -127,6 +128,8 @@ def error_summary():
         "upper_decile_hours": int(row["peak_hours"]),
         "catboost_mae_upper_decile_veh_h": float(row["catboost_mae_peak_hours_veh_h"]),
         "catboost_bias_upper_decile_veh_h": float(row["catboost_bias_peak_hours_veh_h"]),
+        "gwr_mae_upper_decile_veh_h": float(row["gwr_mae_peak_hours_veh_h"]),
+        "gwr_bias_upper_decile_veh_h": float(row["gwr_bias_peak_hours_veh_h"]),
     }
 
 

@@ -1,4 +1,4 @@
-"""Подбор гиперпараметров Ridge и CatBoost внутри обучающей части."""
+"""Подбор гиперпараметров Ridge, GWR и CatBoost внутри обучающей части."""
 
 import argparse
 from datetime import datetime, timedelta
@@ -13,6 +13,7 @@ from sklearn.metrics import root_mean_squared_error
 import build_madrid_h3_stage2 as s2
 import build_madrid_h3_stage3 as s3
 import build_madrid_h3_stage4 as s4
+from gwr_model import BANDWIDTH_CANDIDATES_KM, fit_gwr
 from project_paths import METRICS_DIR, PROCESSED_DIR, REFERENCE_DIR
 
 
@@ -28,6 +29,7 @@ CANDIDATES = {
     "ridge": [
         {"alpha": alpha} for alpha in (s3.RIDGE_ALPHA, 0.01, 0.1, 10.0, 100.0, 1000.0)
     ],
+    "gwr": [{"bandwidth_km": bandwidth} for bandwidth in BANDWIDTH_CANDIDATES_KM],
     "catboost": [
         BASELINE_CATBOOST,
         {**BASELINE_CATBOOST, "iterations": 360},
@@ -43,6 +45,10 @@ def fit_predict(model_name, parameters, x_train, y_train, x_eval):
     if model_name == "ridge":
         model = s3.ridge_pipeline(**parameters)
         return model.fit(x_train, y_train).predict(x_eval)
+    if model_name == "gwr":
+        feature_indices = tuple(range(len(s3.FEATURES)))
+        model = fit_gwr(x_train, y_train, feature_indices, **parameters)
+        return model.predict(x_eval)
     _, prediction = s4.train_catboost(x_train, y_train, x_eval, s3.FEATURES, parameters)
     return prediction
 

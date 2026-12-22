@@ -77,6 +77,82 @@
         "mean_validation_rmse_veh_h": 145.09571897085647
       }
     },
+    "gwr": {
+      "candidates": [
+        {
+          "parameters": {
+            "bandwidth_km": 4.0
+          },
+          "fold_rmse_veh_h": [
+            143.61380118456646
+          ],
+          "mean_validation_rmse_veh_h": 143.61380118456646
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 0.5
+          },
+          "fold_rmse_veh_h": [
+            125.18509091346472
+          ],
+          "mean_validation_rmse_veh_h": 125.18509091346472
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 1.0
+          },
+          "fold_rmse_veh_h": [
+            136.45193127746307
+          ],
+          "mean_validation_rmse_veh_h": 136.45193127746307
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 2.0
+          },
+          "fold_rmse_veh_h": [
+            141.32945780324224
+          ],
+          "mean_validation_rmse_veh_h": 141.32945780324224
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 8.0
+          },
+          "fold_rmse_veh_h": [
+            144.68223362446398
+          ],
+          "mean_validation_rmse_veh_h": 144.68223362446398
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 16.0
+          },
+          "fold_rmse_veh_h": [
+            144.99289460999267
+          ],
+          "mean_validation_rmse_veh_h": 144.99289460999267
+        },
+        {
+          "parameters": {
+            "bandwidth_km": 32.0
+          },
+          "fold_rmse_veh_h": [
+            145.07050711381467
+          ],
+          "mean_validation_rmse_veh_h": 145.07050711381467
+        }
+      ],
+      "selected": {
+        "parameters": {
+          "bandwidth_km": 0.5
+        },
+        "fold_rmse_veh_h": [
+          125.18509091346472
+        ],
+        "mean_validation_rmse_veh_h": 125.18509091346472
+      }
+    },
     "catboost": {
       "candidates": [
         {
