@@ -7,7 +7,6 @@ import math
 from pathlib import Path
 import tempfile
 
-import duckdb
 from sklearn.metrics import root_mean_squared_error
 
 import build_madrid_h3_stage2 as s2
@@ -47,63 +46,62 @@ def fit_predict(model_name, parameters, x_train, y_train, x_eval):
     return prediction
 
 
-def chronological_folds(db):
+def chronological_folds(state):
     test_start = datetime.fromisoformat(s3.CHRONOLOGICAL_CUTOFF)
     for weeks_before_test in range(VALIDATION_WEEKS, 0, -1):
         start = (test_start - timedelta(weeks=weeks_before_test)).isoformat()
         end = (test_start - timedelta(weeks=weeks_before_test - 1)).isoformat()
         yield (
             {"validation_start": start, "validation_end_exclusive": end},
-            s3.model_rows(db, "train", end_hour=start),
-            s3.model_rows(db, "train", start_hour=start, end_hour=end),
+            s3.model_rows(state, "train", end_hour=start),
+            s3.model_rows(state, "train", start_hour=start, end_hour=end),
         )
 
 
-def inner_folds(scratch, split):
+def inner_folds(split):
     districts = s4.load_districts(REFERENCE_DIR / s4.DISTRICTS_FILENAME)
-    fold_districts = VALIDATION_DISTRICTS if split == "spatial_carabanchel" else (None,)
+    fold_districts = VALIDATION_DISTRICTS if split == s3.COLD_START else (None,)
     for code in fold_districts:
-        with duckdb.connect(config={
-            "threads": s4.THREADS, "memory_limit": "2GB", "temp_directory": scratch,
-        }) as db:
-            s2.load_hourly_grid(db, PROCESSED_DIR / s2.INPUT_FILENAME)
-            outer_test, outer_buffer = (
-                s3.carabanchel_cells(db, REFERENCE_DIR / s3.BOUNDARY_FILENAME)
-                if code is not None else ([], [])
+        state = s2.load_hourly_grid(PROCESSED_DIR / s2.INPUT_FILENAME)
+        outer_test, outer_buffer = (
+            s3.carabanchel_cells(state, REFERENCE_DIR / s3.BOUNDARY_FILENAME)
+            if code is not None else ([], [])
+        )
+        s3.assign_split(state, split, outer_test, outer_buffer)
+        evaluation = state.evaluation_rows
+        outer_train_rows = int(evaluation["role"].eq("train").sum())
+        if code is None:
+            train_ids = evaluation.loc[
+                evaluation["role"].eq("train"), "row_id"
+            ].to_numpy()
+            selected = s3.hashed_selection(
+                train_ids, INNER_RANDOM_SEED,
+                math.ceil(outer_train_rows * s3.TEST_FRACTION),
             )
-            s3.assign_split(db, split, outer_test, outer_buffer)
-            outer_train_rows = db.execute(
-                "SELECT count(*) FROM evaluation_rows WHERE role = 'train'"
-            ).fetchone()[0]
-            if code is None:
-                db.execute("""
-                    UPDATE evaluation_rows SET role = 'validation'
-                    WHERE row_id IN (
-                        SELECT row_id FROM evaluation_rows WHERE role = 'train'
-                        ORDER BY hash(row_id, ?::BIGINT), row_id LIMIT ?
-                    )
-                """, [INNER_RANDOM_SEED, math.ceil(outer_train_rows * s3.TEST_FRACTION)])
-                fold = {"random_seed": INNER_RANDOM_SEED, "validation_fraction": s3.TEST_FRACTION}
-            else:
-                name, polygon = districts[code]
-                validation, buffer = s3.district_cells(db, polygon)
-                db.execute("""
-                    UPDATE evaluation_rows SET role = 'validation'
-                    WHERE role = 'train' AND h3_cell IN (SELECT unnest(?::VARCHAR[]))
-                """, [validation])
-                db.execute("""
-                    UPDATE evaluation_rows SET role = 'inner_buffer'
-                    WHERE role = 'train' AND h3_cell IN (SELECT unnest(?::VARCHAR[]))
-                """, [buffer])
-                cells = db.execute("""
-                    SELECT role, list(DISTINCT h3_cell ORDER BY h3_cell)
-                    FROM evaluation_rows WHERE role IN ('validation', 'inner_buffer')
-                    GROUP BY role
-                """).fetchall()
-                fold = {"district_code": code, "district": name, "cells": dict(cells)}
-            s3.mask_held_out_history(db)
-            s2.build_features(db)
-            yield fold, s3.model_rows(db, "train"), s3.model_rows(db, "validation")
+            evaluation.loc[
+                evaluation["role"].eq("train") & evaluation["row_id"].isin(selected),
+                "role",
+            ] = "validation"
+            fold = {"random_seed": INNER_RANDOM_SEED, "validation_fraction": s3.TEST_FRACTION}
+        else:
+            name, polygon = districts[code]
+            validation, buffer = s3.district_cells(state, polygon)
+            training = evaluation["role"].eq("train")
+            evaluation.loc[
+                training & evaluation["h3_cell"].isin(set(validation)), "role"
+            ] = "validation"
+            evaluation.loc[
+                training & evaluation["h3_cell"].isin(set(buffer)), "role"
+            ] = "inner_buffer"
+            cells = {}
+            for role in ("validation", "inner_buffer"):
+                values = sorted(evaluation.loc[evaluation["role"].eq(role), "h3_cell"].unique())
+                if values:
+                    cells[role] = values
+            fold = {"district_code": code, "district": name, "cells": cells}
+        s3.mask_held_out_history(state)
+        s2.build_features(state)
+        yield fold, s3.model_rows(state, "train"), s3.model_rows(state, "validation")
 
 
 def search(fold_data):
@@ -127,9 +125,9 @@ def search(fold_data):
     return folds, trials
 
 
-def evaluate_on_test(db, trials):
-    x_train, y_train = s3.model_rows(db, "train")
-    x_test, y_test = s3.model_rows(db, "test")
+def evaluate_on_test(state, trials):
+    x_train, y_train = s3.model_rows(state, "train")
+    x_test, y_test = s3.model_rows(state, "test")
     results = {}
     for model, model_trials in trials.items():
         baseline = model_trials[0]
@@ -164,37 +162,32 @@ def main():
     tuning_splits = tuple(split for split in s3.SPLITS if split != s3.TRANSFER_WITH_HISTORY)
     parser.add_argument("--split", choices=tuning_splits, default="chronological")
     split = parser.parse_args().split
-    with tempfile.TemporaryDirectory(prefix="madrid-tuning-") as scratch:
-        if split != "chronological":
-            folds, trials = search(inner_folds(scratch, split))
-            report = {
-                "split": split,
-                "selection_metric": "mean_validation_rmse_veh_h",
-                "validation_folds": folds,
-                "models": {
-                    model: {
-                        "candidates": candidates,
-                        "selected": min(candidates, key=lambda row: row["mean_validation_rmse_veh_h"]),
-                    }
-                    for model, candidates in trials.items()
-                },
-            }
-            write_report(f"madrid_{split}_hyperparameter_search_2024Q2.json", report)
-            return
-        with duckdb.connect(config={
-            "threads": s4.THREADS, "memory_limit": "2GB", "temp_directory": scratch,
-        }) as db:
-            s2.load_hourly_grid(db, PROCESSED_DIR / s2.INPUT_FILENAME)
-            s3.assign_split(db, "chronological", [], [])
-            s2.build_features(db)
-            folds, trials = search(chronological_folds(db))
-            report = {
-                "test_start": s3.CHRONOLOGICAL_CUTOFF,
-                "selection_metric": "mean_validation_rmse_veh_h",
-                "validation_folds": folds,
-                "models": evaluate_on_test(db, trials),
-            }
-
+    if split != "chronological":
+        folds, trials = search(inner_folds(split))
+        report = {
+            "split": split,
+            "selection_metric": "mean_validation_rmse_veh_h",
+            "validation_folds": folds,
+            "models": {
+                model: {
+                    "candidates": candidates,
+                    "selected": min(candidates, key=lambda row: row["mean_validation_rmse_veh_h"]),
+                }
+                for model, candidates in trials.items()
+            },
+        }
+        write_report(f"madrid_{split}_hyperparameter_search_2024Q2.json", report)
+        return
+    state = s2.load_hourly_grid(PROCESSED_DIR / s2.INPUT_FILENAME)
+    s3.assign_split(state, "chronological", [], [])
+    s2.build_features(state)
+    folds, trials = search(chronological_folds(state))
+    report = {
+        "test_start": s3.CHRONOLOGICAL_CUTOFF,
+        "selection_metric": "mean_validation_rmse_veh_h",
+        "validation_folds": folds,
+        "models": evaluate_on_test(state, trials),
+    }
     write_report(OUTPUT_FILENAME, report)
 
 

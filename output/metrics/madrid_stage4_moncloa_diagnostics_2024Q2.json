@@ -17,7 +17,7 @@
     "district": "Moncloa - Aravaca",
     "test_hours": 432,
     "catboost_mae_veh_h": 508.676014285291,
-    "ridge_mae_veh_h": 237.65883638431023,
+    "ridge_mae_veh_h": 237.658836384303,
     "upper_decile_definition": "per-cell upper decile of observed target over chronological test hours; bias = prediction minus observed",
     "upper_decile_threshold_veh_h": 4519.06875,
     "upper_decile_hours": 44,
@@ -31,7 +31,7 @@
       "tipo_elem": "M30",
       "observed_hours": 717,
       "valid_rows": 2861,
-      "mean_intensity_veh_h": 2908.003370525337,
+      "mean_intensity_veh_h": 2908.0033705253372,
       "first_positive_measurement_madrid": "2024-04-01T00:00:00+02:00"
     },
     {
@@ -112,7 +112,7 @@
       "tipo_elem": "M30",
       "observed_hours": 278,
       "valid_rows": 1092,
-      "mean_intensity_veh_h": 2644.85551558753,
+      "mean_intensity_veh_h": 2644.8555155875297,
       "first_positive_measurement_madrid": "2024-06-01T00:00:00+02:00"
     },
     {

@@ -2,24 +2,24 @@
   "temporal": {
     "scope": "chronological test, 2024-06-13..2024-06-30, measured targets",
     "rows": 126058,
-    "target_mean_veh_h": 356.34802011566165,
-    "target_std_veh_h": 410.51262010768,
-    "corr_with_lag_1h": 0.9563624901164356,
+    "target_mean_veh_h": 356.3480201156611,
+    "target_std_veh_h": 410.5126201076796,
+    "corr_with_lag_1h": 0.9563624901164335,
     "lag_1h_rows": 125978,
-    "corr_with_lag_24h": 0.9405896608621583,
-    "corr_with_lag_168h": 0.9864129771854263,
+    "corr_with_lag_24h": 0.940589660862156,
+    "corr_with_lag_168h": 0.9864129771854285,
     "persistence_lag_1h": {
       "rows": 126058,
-      "rmse_veh_h": 121.40419601991404,
-      "mae_veh_h": 63.87670162583568,
+      "rmse_veh_h": 121.40419601991394,
+      "mae_veh_h": 63.87670162583586,
       "r2": 0.9125383202476096,
       "definition": "previous hour, or the training target mean if the lag is missing"
     },
     "seasonal_naive_lag_168h": {
       "rows": 126058,
-      "rmse_veh_h": 68.3323022776763,
-      "mae_veh_h": 30.524439515350096,
-      "r2": 0.9722921692447524,
+      "rmse_veh_h": 68.33230227767638,
+      "mae_veh_h": 30.52443951535008,
+      "r2": 0.9722921692447523,
       "definition": "same hour last week; fallback to yesterday, previous hour, then training target mean"
     }
   },
@@ -27,6 +27,6 @@
     "scope": "Q2 2024 cell-hours with a measured target and at least one measured ring-1 neighbor at the same hour",
     "directed_neighbor_edges": 1484,
     "rows": 634791,
-    "corr_with_ring1_neighbor_mean_same_hour": 0.7003179086960077
+    "corr_with_ring1_neighbor_mean_same_hour": 0.7003179086960101
   }
 }

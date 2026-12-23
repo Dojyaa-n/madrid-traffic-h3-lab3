@@ -1,4 +1,4 @@
-"""Первый этап лабораторной по Мадриду. Python 3.13, duckdb 1.4.4 и h3 4.5.1.
+"""Первый этап лабораторной по Мадриду. Python 3.13, pandas 2.3.3 и h3 4.5.1.
 
 Запуск: py scripts/build_madrid_h3_stage1.py
 Входные архивы, координаты датчиков и опорные точки читаются рядом со скриптом.
@@ -19,14 +19,13 @@ intensidad — интенсивность за 15-минутный интерв�
 import csv
 from datetime import datetime
 import math
-import os
 from pathlib import Path
-import shutil
 import tempfile
 import zipfile
 
-import duckdb
 import h3
+import numpy as np
+import pandas as pd
 
 from project_paths import PROCESSED_DIR, RAW_DIR, REFERENCE_DIR
 
@@ -64,82 +63,88 @@ def sensor_coordinates_for_month(raw_dir, start):
     raise ValueError(f"Unsupported measurement month {start:%Y-%m}")
 
 
-def aggregate_month(db, raw_dir, scratch, start, stop):
+def read_valid_measurements(raw_dir, start, stop):
     month = start.strftime("%Y-%m")
-    sensors, current_sensors = sensor_coordinates_for_month(raw_dir, start)
     archive_path = raw_dir / f"madrid_traffic_measurements_{month}.zip"
     with zipfile.ZipFile(archive_path) as archive:
         members = [name for name in archive.namelist() if name.lower().endswith(".csv")]
         if len(members) != 1:
             raise ValueError(f"{archive_path.name}: expected exactly one CSV")
-        with archive.open(members[0]) as source, scratch.open("wb") as target:
-            shutil.copyfileobj(source, target, length=1024 * 1024)
-
-    db.execute("""
-        CREATE OR REPLACE TEMP TABLE sensor_locations (
-            sensor_id INTEGER PRIMARY KEY,
-            h3_cell VARCHAR NOT NULL,
-            from_previous_month BOOLEAN NOT NULL
-        )
-    """)
-    db.executemany(
-        "INSERT INTO sensor_locations VALUES (?, ?, ?)",
-        [
-            (sensor_id, h3.latlng_to_cell(*point, H3_RESOLUTION), sensor_id not in current_sensors)
-            for sensor_id, point in sensors.items()
-        ],
-    )
-    db.execute(
-        """
-        CREATE OR REPLACE TEMP TABLE sensor_hours AS
-        WITH sensor_intervals AS (
-            SELECT id AS sensor_id, fecha, avg(intensidad) AS interval_rate,
-                   count(*) AS source_rows
-            FROM read_csv(?, delim = ';', header = true, auto_detect = false,
-                columns = {
-                    'id': 'INTEGER', 'fecha': 'TIMESTAMP', 'tipo_elem': 'VARCHAR',
-                    'intensidad': 'INTEGER', 'ocupacion': 'VARCHAR', 'carga': 'VARCHAR',
-                    'vmed': 'VARCHAR', 'error': 'VARCHAR', 'periodo_integracion': 'VARCHAR'
-                }
+        with archive.open(members[0]) as source:
+            frame = pd.read_csv(
+                source,
+                sep=";",
+                usecols=["id", "fecha", "intensidad", "error"],
+                dtype={"id": "int32", "intensidad": "float64", "error": "string"},
+                parse_dates=["fecha"],
             )
-            WHERE error = 'N' AND intensidad >= 0
-                AND fecha >= ? AND fecha < ?
-            GROUP BY id, fecha
-        )
-        SELECT s.h3_cell, i.sensor_id, date_trunc('hour', i.fecha) AS hour_start,
-               avg(i.interval_rate::DECIMAL(20, 12)) AS sensor_rate, count(*) AS interval_count,
-               sum(i.source_rows) AS source_rows, s.from_previous_month
-        FROM sensor_intervals i
-        LEFT JOIN sensor_locations s USING (sensor_id)
-        GROUP BY s.h3_cell, i.sensor_id, hour_start, s.from_previous_month
-        """,
-        [str(scratch), start, stop],
+    valid = frame.loc[
+        frame["error"].eq("N")
+        & frame["intensidad"].ge(0)
+        & frame["fecha"].ge(start)
+        & frame["fecha"].lt(stop),
+        ["id", "fecha", "intensidad"],
+    ].rename(columns={"id": "sensor_id"})
+    return valid
+
+
+def aggregate_month(raw_dir, start, stop):
+    month = start.strftime("%Y-%m")
+    sensors, current_sensors = sensor_coordinates_for_month(raw_dir, start)
+    sensor_table = pd.DataFrame({
+        "sensor_id": list(sensors),
+        "h3_cell": [h3.latlng_to_cell(lat, lon, H3_RESOLUTION)
+                    for lat, lon in sensors.values()],
+        "from_previous_month": [sensor_id not in current_sensors for sensor_id in sensors],
+    })
+
+    valid = read_valid_measurements(raw_dir, start, stop)
+    # Повторяющиеся метки одного датчика усредняются, затем считается час датчика.
+    # Промежуточные значения квантуются до 12 знаков, как в прежней агрегации.
+    intervals = (
+        valid.groupby(["sensor_id", "fecha"], sort=False, as_index=False)
+        .agg(interval_rate=("intensidad", "mean"),
+             source_rows=("intensidad", "size"))
     )
-    scratch.unlink()
-    matched, carried, unmatched, duplicates, active = db.execute("""
-        SELECT coalesce(sum(source_rows) FILTER (WHERE h3_cell IS NOT NULL), 0),
-               coalesce(sum(source_rows) FILTER (WHERE from_previous_month), 0),
-               coalesce(sum(source_rows) FILTER (WHERE h3_cell IS NULL), 0),
-               coalesce(sum(source_rows - interval_count), 0),
-               count(DISTINCT sensor_id) FILTER (WHERE h3_cell IS NOT NULL)
-        FROM sensor_hours
-    """).fetchone()
+    del valid
+    intervals["hour_start"] = intervals["fecha"].dt.floor("h")
+    intervals["interval_rate"] = round_half_away(intervals["interval_rate"], 12)
+    sensor_hours = (
+        intervals.groupby(["sensor_id", "hour_start"], sort=False, as_index=False)
+        .agg(sensor_rate=("interval_rate", "mean"),
+             interval_count=("interval_rate", "size"),
+             source_rows=("source_rows", "sum"))
+    )
+    del intervals
+    sensor_hours["sensor_rate"] = round_half_away(sensor_hours["sensor_rate"], 12)
+    sensor_hours = sensor_hours.merge(sensor_table, on="sensor_id", how="left")
+    matched_mask = sensor_hours["h3_cell"].notna()
+    matched = int(sensor_hours.loc[matched_mask, "source_rows"].sum())
+    carried = int(
+        sensor_hours.loc[sensor_hours["from_previous_month"].fillna(False), "source_rows"].sum()
+    )
+    unmatched = int(sensor_hours.loc[~matched_mask, "source_rows"].sum())
+    duplicates = int(
+        (sensor_hours["source_rows"] - sensor_hours["interval_count"]).sum()
+    )
+    active = int(sensor_hours.loc[matched_mask, "sensor_id"].nunique())
     if not matched:
         raise ValueError(f"{month}: no valid observations matched sensor coordinates")
 
-    db.execute("""
-        INSERT INTO cell_hours
-        SELECT h3_cell, hour_start, avg(sensor_rate::DECIMAL(20, 12)), count(*), sum(interval_count)
-        FROM sensor_hours
-        WHERE h3_cell IS NOT NULL
-        GROUP BY h3_cell, hour_start
-    """)
+    cell_hours = (
+        sensor_hours.loc[matched_mask]
+        .groupby(["h3_cell", "hour_start"], sort=False, as_index=False)
+        .agg(traffic_intensity_veh_h=("sensor_rate", "mean"),
+             sensor_count=("sensor_id", "size"),
+             interval_count=("interval_count", "sum"))
+    )
     print(
         f"{month}: {active:,} sensors, {matched:,} matched valid rows, "
         f"{carried:,} used prior sensor coordinates, "
         f"{unmatched:,} without coordinates, {duplicates:,} repeated sensor timestamps",
         flush=True,
     )
+    return cell_hours
 
 
 def haversine_m(latitude, longitude, point):
@@ -151,7 +156,7 @@ def haversine_m(latitude, longitude, point):
     return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(min(1.0, a)))
 
 
-def add_cell_distances(db, reference_path):
+def add_cell_distances(cell_hours, reference_path):
     with reference_path.open(encoding="utf-8-sig", newline="") as file:
         features = list(csv.DictReader(file))
     plaza = []
@@ -165,15 +170,8 @@ def add_cell_distances(db, reference_path):
     if len(plaza) != 1 or not junctions:
         raise ValueError("Reference data must have one plaza and at least one M-30 junction.")
 
-    db.execute("""
-        CREATE TEMP TABLE cell_features (
-            h3_cell VARCHAR PRIMARY KEY, cell_latitude DOUBLE, cell_longitude DOUBLE,
-            distance_to_puerta_del_sol_m DOUBLE, distance_to_m30_junction_m DOUBLE,
-            nearest_m30_junction_id VARCHAR
-        )
-    """)
     rows = []
-    for (cell,) in db.execute("SELECT DISTINCT h3_cell FROM cell_hours ORDER BY h3_cell").fetchall():
+    for cell in sorted(cell_hours["h3_cell"].unique()):
         latitude, longitude = h3.cell_to_latlng(cell)
         nearest_distance, nearest_id = min(
             (haversine_m(latitude, longitude, point), point_id) for point_id, point in junctions
@@ -183,66 +181,77 @@ def add_cell_distances(db, reference_path):
             round(haversine_m(latitude, longitude, plaza[0]), 2),
             round(nearest_distance, 2), nearest_id,
         ))
-    db.executemany("INSERT INTO cell_features VALUES (?, ?, ?, ?, ?, ?)", rows)
+    return pd.DataFrame(rows, columns=[
+        "h3_cell", "cell_latitude", "cell_longitude",
+        "distance_to_puerta_del_sol_m", "distance_to_m30_junction_m",
+        "nearest_m30_junction_id",
+    ])
 
 
-def export_grid(db, output_path, scratch_output):
+def round_half_away(values, decimals):
+    """Round half away from zero, matching decimal rounding semantics."""
+    factor = 10.0 ** decimals
+    array = np.asarray(values, dtype=np.float64)
+    scaled = np.abs(array) * factor
+    floored = np.floor(scaled + 0.5)
+    rounded = np.sign(array) * floored / factor
+    return rounded
+
+
+def export_grid(cell_hours, cell_features, output_path, scratch_output):
     first_hour, period_end = MONTH_BOUNDARIES[0], MONTH_BOUNDARIES[-1]
-    db.execute(
-        """
-        CREATE TEMP TABLE hourly_grid AS
-        SELECT
-            f.h3_cell,
-            strftime(t.hour_start, '%Y-%m-%dT%H:%M:%S') || '+02:00' AS hour_start_madrid,
-            round(h.traffic_intensity_veh_h, 6) AS traffic_intensity_veh_h,
-            coalesce(h.sensor_count, 0) AS sensor_count,
-            coalesce(h.interval_count, 0) AS interval_count,
-            f.cell_latitude, f.cell_longitude,
-            f.distance_to_puerta_del_sol_m, f.distance_to_m30_junction_m,
-            f.nearest_m30_junction_id
-        FROM cell_features f
-        CROSS JOIN generate_series(?::TIMESTAMP, ?::TIMESTAMP - INTERVAL 1 HOUR, INTERVAL 1 HOUR)
-            AS t(hour_start)
-        LEFT JOIN cell_hours h USING (h3_cell, hour_start)
-        ORDER BY f.h3_cell, t.hour_start
-        """,
-        [first_hour, period_end],
+    cell_list = cell_features["h3_cell"].tolist()
+    hours = pd.date_range(first_hour, period_end, freq="h", inclusive="left")
+    index = pd.MultiIndex.from_product(
+        [cell_list, hours], names=["h3_cell", "hour_start"]
+    ).to_frame(index=False)
+    hourly_grid = (
+        index
+        .merge(cell_hours, on=["h3_cell", "hour_start"], how="left")
+        .merge(cell_features, on="h3_cell", how="left")
     )
-    rows, cells, hours, missing = db.execute("""
-        SELECT count(*), count(DISTINCT h3_cell), count(DISTINCT hour_start_madrid),
-               count(*) FILTER (WHERE traffic_intensity_veh_h IS NULL)
-        FROM hourly_grid
-    """).fetchone()
+    hourly_grid["traffic_intensity_veh_h"] = round_half_away(
+        hourly_grid["traffic_intensity_veh_h"], 6
+    )
+    hourly_grid["sensor_count"] = hourly_grid["sensor_count"].fillna(0).astype("int64")
+    hourly_grid["interval_count"] = hourly_grid["interval_count"].fillna(0).astype("int64")
+    hourly_grid["hour_start_madrid"] = (
+        hourly_grid["hour_start"].dt.strftime("%Y-%m-%dT%H:%M:%S") + "+02:00"
+    )
+    hourly_grid = hourly_grid[[
+        "h3_cell", "hour_start_madrid", "traffic_intensity_veh_h",
+        "sensor_count", "interval_count", "cell_latitude", "cell_longitude",
+        "distance_to_puerta_del_sol_m", "distance_to_m30_junction_m",
+        "nearest_m30_junction_id",
+    ]]
+
+    rows, cells, distinct_hours = len(hourly_grid), hourly_grid["h3_cell"].nunique(), hourly_grid[
+        "hour_start_madrid"
+    ].nunique()
+    missing = int(hourly_grid["traffic_intensity_veh_h"].isna().sum())
     expected_hours = (period_end - first_hour).days * 24
-    if not cells or hours != expected_hours or rows != cells * expected_hours:
+    if not cells or distinct_hours != expected_hours or rows != cells * expected_hours:
         raise ValueError("The hourly grid is incomplete or contains duplicate keys.")
-    db.table("hourly_grid").write_csv(str(scratch_output), header=True)
+    hourly_grid.to_csv(scratch_output, index=False, lineterminator="\n")
     scratch_output.replace(output_path)
-    print(f"{cells:,} H3 cells x {hours:,} hours = {rows:,} rows, {missing:,} missing targets")
+    print(f"{cells:,} H3 cells x {distinct_hours:,} hours = {rows:,} rows, {missing:,} missing targets")
     print(output_path)
 
 
 def main():
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="madrid-stage1-") as temp_dir:
-        scratch = Path(temp_dir)
-        with duckdb.connect(config={
-            "threads": min(os.cpu_count() or 1, 6),
-            "memory_limit": "2GB",
-            "temp_directory": str(scratch / "duckdb"),
-        }) as db:
-            db.execute("""
-                CREATE TEMP TABLE cell_hours (
-                    h3_cell VARCHAR, hour_start TIMESTAMP, traffic_intensity_veh_h DOUBLE,
-                    sensor_count INTEGER, interval_count INTEGER, PRIMARY KEY (h3_cell, hour_start)
-                )
-            """)
-            for start, stop in zip(MONTH_BOUNDARIES, MONTH_BOUNDARIES[1:]):
-                aggregate_month(db, RAW_DIR, scratch / "measurements.csv", start, stop)
-            add_cell_distances(db, REFERENCE_DIR / POINTS_FILENAME)
-            # Place the temporary export beside the result for an atomic replacement.
-            with tempfile.TemporaryDirectory(dir=PROCESSED_DIR, prefix="madrid-grid-") as output_dir:
-                export_grid(db, PROCESSED_DIR / OUTPUT_FILENAME, Path(output_dir) / OUTPUT_FILENAME)
+    monthly_cells = [
+        aggregate_month(RAW_DIR, start, stop)
+        for start, stop in zip(MONTH_BOUNDARIES, MONTH_BOUNDARIES[1:])
+    ]
+    cell_hours = pd.concat(monthly_cells, ignore_index=True)
+    cell_features = add_cell_distances(cell_hours, REFERENCE_DIR / POINTS_FILENAME)
+    # Place the temporary export beside the result for an atomic replacement.
+    with tempfile.TemporaryDirectory(dir=PROCESSED_DIR, prefix="madrid-grid-") as output_dir:
+        export_grid(
+            cell_hours, cell_features,
+            PROCESSED_DIR / OUTPUT_FILENAME, Path(output_dir) / OUTPUT_FILENAME,
+        )
 
 
 if __name__ == "__main__":

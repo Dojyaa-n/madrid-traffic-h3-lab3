@@ -7,11 +7,13 @@ madrid_h3_8_hourly_features_2024Q2.csv и madrid_h3_8_hourly_2024Q2.csv,
 """
 
 import json
+import math
 from pathlib import Path
 import tempfile
 
-import duckdb
 import h3
+import numpy as np
+import pandas as pd
 
 from project_paths import METRICS_DIR, PROCESSED_DIR
 
@@ -20,53 +22,60 @@ FEATURES_FILENAME = "madrid_h3_8_hourly_features_2024Q2.csv"
 GRID_FILENAME = "madrid_h3_8_hourly_2024Q2.csv"
 OUTPUT_FILENAME = "madrid_baseline_autocorrelation_stats_2024Q2.json"
 CUTOFF = "2024-06-13T00:00:00+02:00"
+TARGET = "traffic_intensity_veh_h"
 
 
-def sql_path(path):
-    return str(path).replace("\\", "/").replace("'", "''")
-
-
-def temporal_stats(db):
-    source = sql_path(PROCESSED_DIR / FEATURES_FILENAME)
-    db.execute(f"""
-        CREATE TEMP TABLE features AS
-        SELECT h3_cell, hour_start_madrid,
-               traffic_intensity_veh_h AS y,
-               intensity_lag_1h AS lag1,
-               intensity_lag_24h AS lag24,
-               intensity_lag_168h AS lag168
-        FROM read_csv('{source}', header = true, auto_detect = true)
-    """)
-    row = db.execute("""
-        SELECT count(*) AS rows,
-               avg(y) AS target_mean,
-               stddev_samp(y) AS target_std,
-               corr(y, lag1) AS corr_lag_1h,
-               count(y) FILTER (WHERE lag1 IS NOT NULL) AS lag1_rows,
-               corr(y, lag24) AS corr_lag_24h,
-               corr(y, lag168) AS corr_lag_168h
-        FROM features
-        WHERE hour_start_madrid >= ?::TIMESTAMPTZ AND y IS NOT NULL
-    """, [CUTOFF]).fetchone()
+def temporal_stats():
+    frame = pd.read_csv(
+        PROCESSED_DIR / FEATURES_FILENAME,
+        usecols=[
+            "h3_cell", "hour_start_madrid", TARGET,
+            "intensity_lag_1h", "intensity_lag_24h", "intensity_lag_168h",
+        ],
+        dtype={"h3_cell": "string", "hour_start_madrid": "string"},
+    )
+    hours = pd.to_datetime(frame["hour_start_madrid"], utc=True)
+    y = pd.to_numeric(frame[TARGET], errors="coerce")
+    lag1 = pd.to_numeric(frame["intensity_lag_1h"], errors="coerce")
+    lag24 = pd.to_numeric(frame["intensity_lag_24h"], errors="coerce")
+    lag168 = pd.to_numeric(frame["intensity_lag_168h"], errors="coerce")
+    cutoff = pd.Timestamp(CUTOFF)
+    measured_test = hours.ge(cutoff) & y.notna()
+    y_test = y.loc[measured_test]
+    rows = len(y_test)
+    target_mean = float(y_test.mean())
+    target_std = float(y_test.std(ddof=1))
+    lag1_test = lag1.loc[measured_test]
+    lag24_test = lag24.loc[measured_test]
+    lag168_test = lag168.loc[measured_test]
+    row = (
+        rows,
+        target_mean,
+        target_std,
+        float(y_test.corr(lag1_test)),
+        int(lag1_test.notna().sum()),
+        float(y_test.corr(lag24_test)),
+        float(y_test.corr(lag168_test)),
+    )
+    train_mean = float(y.loc[hours.lt(cutoff)].mean())
     baselines = {}
     for name, predictor, definition in (
-        ("persistence_lag_1h", "coalesce(lag1, train_mean)",
+        ("persistence_lag_1h", "lag1",
          "previous hour, or the training target mean if the lag is missing"),
-        ("seasonal_naive_lag_168h", "coalesce(lag168, lag24, lag1, train_mean)",
+        ("seasonal_naive_lag_168h", "lag168",
          "same hour last week; fallback to yesterday, previous hour, then training target mean"),
     ):
-        n_rows, rmse, mae, r2 = db.execute(f"""
-            WITH train AS (
-                SELECT avg(y) AS train_mean FROM features
-                WHERE hour_start_madrid < ?::TIMESTAMPTZ
-            ), test AS (
-                SELECT y, {predictor} - y AS error FROM features CROSS JOIN train
-                WHERE hour_start_madrid >= ?::TIMESTAMPTZ AND y IS NOT NULL
+        if predictor == "lag1":
+            prediction = lag1_test.fillna(train_mean)
+        else:
+            prediction = (
+                lag168_test.fillna(lag24_test).fillna(lag1_test).fillna(train_mean)
             )
-            SELECT count(error), sqrt(avg(error * error)), avg(abs(error)),
-                   1.0 - avg(error * error) / var_pop(y)
-            FROM test
-        """, [CUTOFF, CUTOFF]).fetchone()
+        error = prediction - y_test
+        n_rows = int(error.notna().sum())
+        rmse = float(math.sqrt((error**2).mean()))
+        mae = float(error.abs().mean())
+        r2 = float(1.0 - (error**2).mean() / y_test.var(ddof=0))
         if not n_rows or n_rows != row[0]:
             raise ValueError(f"{name}: expected a prediction for every measured test row.")
         baselines[name] = {
@@ -86,60 +95,62 @@ def temporal_stats(db):
     }
 
 
-def spatial_stats(db):
-    source = sql_path(PROCESSED_DIR / GRID_FILENAME)
-    db.execute(f"""
-        CREATE TEMP TABLE grid AS
-        SELECT h3_cell, hour_start_madrid,
-               TRY_CAST(traffic_intensity_veh_h AS DOUBLE) AS y
-        FROM read_csv('{source}', header = true, auto_detect = true)
-    """)
-    cells = [row[0] for row in db.execute(
-        "SELECT DISTINCT h3_cell FROM grid ORDER BY h3_cell"
-    ).fetchall()]
+def spatial_stats():
+    grid = pd.read_csv(
+        PROCESSED_DIR / GRID_FILENAME,
+        usecols=["h3_cell", "hour_start_madrid", TARGET],
+        dtype={"h3_cell": "string", "hour_start_madrid": "string"},
+    )
+    grid[TARGET] = pd.to_numeric(grid[TARGET], errors="coerce")
+    cells = sorted(grid["h3_cell"].unique())
     cell_set = set(cells)
     edges = []
     for cell in cells:
         for neighbor in h3.grid_ring(cell, 1):
             if neighbor in cell_set:
                 edges.append((cell, neighbor))
-    db.execute("CREATE TEMP TABLE edges (cell VARCHAR, neighbor VARCHAR)")
-    db.executemany("INSERT INTO edges VALUES (?, ?)", edges)
-    row = db.execute("""
-        WITH neighbor_mean AS (
-            SELECT e.cell, g.hour_start_madrid,
-                   avg(g.y) AS neighbor_mean
-            FROM edges e
-            JOIN grid g ON g.h3_cell = e.neighbor
-            WHERE g.y IS NOT NULL
-            GROUP BY e.cell, g.hour_start_madrid
-        )
-        SELECT count(*) AS rows, corr(g.y, nb.neighbor_mean) AS corr_same_hour
-        FROM grid g
-        JOIN neighbor_mean nb
-          ON nb.cell = g.h3_cell AND nb.hour_start_madrid = g.hour_start_madrid
-        WHERE g.y IS NOT NULL
-    """).fetchone()
+    wide = (
+        grid.pivot(index="h3_cell", columns="hour_start_madrid", values=TARGET)
+        .reindex(index=cells)
+        .sort_index(axis=1)
+    )
+    values = wide.to_numpy(dtype=np.float64)
+    present = ~np.isnan(values)
+    zero_values = np.where(present, values, 0.0)
+    cell_index = {cell: index for index, cell in enumerate(cells)}
+    neighbor_of = {cell: [] for cell in cells}
+    for cell, neighbor in edges:
+        neighbor_of[cell].append(cell_index[neighbor])
+    sums = np.zeros_like(values)
+    counts = np.zeros_like(values)
+    for cell in cells:
+        neighbors = neighbor_of[cell]
+        if not neighbors:
+            continue
+        index = cell_index[cell]
+        sums[index] = zero_values[neighbors].sum(axis=0)
+        counts[index] = present[neighbors].sum(axis=0)
+    neighbor_mean = np.full_like(values, np.nan)
+    valid_counts = counts > 0
+    neighbor_mean[valid_counts] = sums[valid_counts] / counts[valid_counts]
+    observed = present & valid_counts
+    y_pairs = values[observed]
+    neighbor_pairs = neighbor_mean[observed]
+    corr = float(pd.Series(y_pairs).corr(pd.Series(neighbor_pairs)))
     return {
         "scope": "Q2 2024 cell-hours with a measured target and at least one measured ring-1 neighbor at the same hour",
         "directed_neighbor_edges": len(edges),
-        "rows": int(row[0]),
-        "corr_with_ring1_neighbor_mean_same_hour": float(row[1]),
+        "rows": int(observed.sum()),
+        "corr_with_ring1_neighbor_mean_same_hour": corr,
     }
 
 
 def main():
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="madrid-stats-") as workdir:
-        with duckdb.connect(config={
-            "threads": 6,
-            "memory_limit": "2GB",
-            "temp_directory": str(Path(workdir) / "duckdb"),
-        }) as db:
-            result = {
-                "temporal": temporal_stats(db),
-                "spatial": spatial_stats(db),
-            }
+    result = {
+        "temporal": temporal_stats(),
+        "spatial": spatial_stats(),
+    }
     with tempfile.TemporaryDirectory(dir=METRICS_DIR, prefix="madrid-stats-out-") as out_dir:
         target = Path(out_dir) / OUTPUT_FILENAME
         target.write_text(

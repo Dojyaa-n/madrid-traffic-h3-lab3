@@ -23,14 +23,13 @@ scikit-learn 1.7.2 и Shapely 2.1.2.
 import csv
 import json
 import math
-import os
 from pathlib import Path
 import tempfile
 
-import duckdb
 import h3
 import joblib
 import numpy as np
+import pandas as pd
 from shapely.geometry import Polygon, shape
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
@@ -47,6 +46,7 @@ BOUNDARY_FILENAME = "madrid_carabanchel_boundary.geojson"
 METRICS_FILENAME = "madrid_stage3_validation_metrics_2024Q2.csv"
 MODELS_FILENAME = "madrid_stage3_ridge_models_2024Q2.joblib"
 TARGET = "traffic_intensity_veh_h"
+HISTORY = "history_intensity_veh_h"
 RANDOM_SEED = 42
 TEST_FRACTION = 0.20
 CHRONOLOGICAL_CUTOFF = "2024-06-13T00:00:00+02:00"
@@ -70,9 +70,45 @@ FEATURES = (
     *(f"intensity_{stat}_prev_{hours}h" for hours in stage2.WINDOW_HOURS for stat in ("mean", "std")),
     "intensity_h3_ring1_lag_1h", "intensity_h3_ring2_lag_1h",
 )
+UINT64_MASK = np.uint64(0xFFFFFFFFFFFFFFFF)
+HASH_MULTIPLIER = np.uint64(0xd6e8feb86659fd93)
 
 
-def carabanchel_cells(db, path):
+def murmur_hash_32(values):
+    """MurmurHash64 от 32-битного целого — совместимо с прежним разбиением rows."""
+    x = np.asarray(values, dtype=np.uint64) & np.uint64(0xFFFFFFFF)
+    with np.errstate(over="ignore"):
+        x = x ^ (x >> np.uint64(32))
+        x = (x * HASH_MULTIPLIER) & UINT64_MASK
+        x = x ^ (x >> np.uint64(32))
+        x = (x * HASH_MULTIPLIER) & UINT64_MASK
+        x = x ^ (x >> np.uint64(32))
+    return x
+
+
+def hash_pair(values, seed):
+    """Детерминированный 64-битный хеш пары (значение, seed)."""
+    left = murmur_hash_32(values)
+    with np.errstate(over="ignore"):
+        left = left ^ (left >> np.uint64(32))
+        left = (left * HASH_MULTIPLIER) & UINT64_MASK
+        right = murmur_hash_32(np.asarray([seed], dtype=np.uint64))[0]
+    return left ^ right
+
+
+def hashed_selection(row_ids, seed, count):
+    """Первые count row_id после сортировки по (hash(row_id, seed), row_id)."""
+    row_ids = np.asarray(row_ids, dtype=np.int64)
+    if count <= 0 or not len(row_ids):
+        return np.array([], dtype=np.int64)
+    hashes = hash_pair(row_ids, seed)
+    order = pd.DataFrame({"row_id": row_ids, "hash": hashes}).sort_values(
+        ["hash", "row_id"], kind="mergesort"
+    )
+    return order["row_id"].iloc[:count].to_numpy(dtype=np.int64)
+
+
+def carabanchel_cells(state, path):
     features = json.loads(path.read_text(encoding="utf-8-sig"))["features"]
     district = [
         shape(feature["geometry"]) for feature in features
@@ -82,12 +118,12 @@ def carabanchel_cells(db, path):
     if len(district) != 1 or not district[0].is_valid or district[0].is_empty:
         raise ValueError("Expected the valid official polygon of Carabanchel (district 11).")
 
-    return district_cells(db, district[0])
+    return district_cells(state, district[0])
 
 
-def district_cells(db, district):
+def district_cells(state, district):
     test_cells, buffer_cells = [], []
-    for (cell,) in db.execute("SELECT DISTINCT h3_cell FROM hourly_grid ORDER BY h3_cell").fetchall():
+    for cell in sorted(state.hourly["h3_cell"].unique()):
         hexagon = Polygon([(lon, lat) for lat, lon in h3.cell_to_boundary(cell)])
         if district.covers(hexagon):
             test_cells.append(cell)
@@ -98,80 +134,85 @@ def district_cells(db, district):
     return test_cells, buffer_cells
 
 
-def assign_split(db, split, test_cells, buffer_cells):
-    db.execute("""
-        CREATE TEMP TABLE evaluation_rows AS
-        SELECT h3_cell, hour_start_madrid, hour_utc,
-            row_number() OVER (ORDER BY h3_cell, hour_utc) AS row_id,
-            'train'::VARCHAR AS role
-        FROM hourly_grid
-        WHERE traffic_intensity_veh_h IS NOT NULL
-    """)
+def assign_split(state, split, test_cells, buffer_cells):
+    measured = state.hourly.loc[
+        state.hourly[TARGET].notna(),
+        ["h3_cell", "hour_start_madrid", "hour_utc"],
+    ].copy()
+    measured = (
+        measured.sort_values(["h3_cell", "hour_utc"], kind="mergesort")
+        .reset_index(drop=True)
+    )
+    measured["row_id"] = np.arange(1, len(measured) + 1, dtype=np.int64)
+    measured["role"] = "train"
+
     if split == "random":
-        rows = db.execute("SELECT count(*) FROM evaluation_rows").fetchone()[0]
-        test_size = math.ceil(rows * TEST_FRACTION)
-        db.execute("""
-            UPDATE evaluation_rows SET role = 'test'
-            WHERE row_id IN (
-                SELECT row_id FROM evaluation_rows
-                ORDER BY hash(row_id, ?::BIGINT), row_id LIMIT ?
-            )
-        """, [RANDOM_SEED, test_size])
+        test_size = math.ceil(len(measured) * TEST_FRACTION)
+        selected = hashed_selection(measured["row_id"].to_numpy(), RANDOM_SEED, test_size)
+        measured.loc[measured["row_id"].isin(selected), "role"] = "test"
     elif split == "chronological":
-        db.execute("""
-            UPDATE evaluation_rows SET role = 'test' WHERE hour_utc >= ?::TIMESTAMPTZ
-        """, [CHRONOLOGICAL_CUTOFF])
+        cutoff = pd.Timestamp(CHRONOLOGICAL_CUTOFF)
+        measured.loc[measured["hour_utc"].ge(cutoff), "role"] = "test"
     elif split in SPATIAL_SPLITS:
-        db.execute("""
-            UPDATE evaluation_rows SET role = 'test' WHERE h3_cell IN (SELECT unnest(?::VARCHAR[]))
-        """, [test_cells])
-        db.execute("""
-            UPDATE evaluation_rows SET role = 'buffer' WHERE h3_cell IN (SELECT unnest(?::VARCHAR[]))
-        """, [buffer_cells])
+        measured.loc[measured["h3_cell"].isin(set(test_cells)), "role"] = "test"
+        measured.loc[measured["h3_cell"].isin(set(buffer_cells)), "role"] = "buffer"
     else:
         raise ValueError(f"Unknown split: {split}")
 
+    state.evaluation_rows = measured[[
+        "h3_cell", "hour_start_madrid", "hour_utc", "row_id", "role"
+    ]].copy()
+
     if split == "chronological":
-        strictly_ordered = db.execute("""
-            SELECT max(hour_utc) FILTER (WHERE role = 'train') <
-                   min(hour_utc) FILTER (WHERE role = 'test')
-            FROM evaluation_rows
-        """).fetchone()[0]
+        training = state.evaluation_rows.loc[
+            state.evaluation_rows["role"].eq("train"), "hour_utc"
+        ]
+        testing = state.evaluation_rows.loc[
+            state.evaluation_rows["role"].eq("test"), "hour_utc"
+        ]
+        strictly_ordered = (
+            training.notna().any() and testing.notna().any()
+            and training.max() < testing.min()
+        )
         if not strictly_ordered:
             raise ValueError("Chronological train and test hours must be strictly ordered.")
     else:
-        mask_held_out_history(db)
+        mask_held_out_history(state)
 
 
-def mask_held_out_history(db):
-    db.execute("""
-        UPDATE hourly_grid g SET history_intensity_veh_h = NULL
-        FROM evaluation_rows e
-        WHERE g.h3_cell = e.h3_cell AND g.hour_utc = e.hour_utc AND e.role <> 'train'
-    """)
-    exposed_labels = db.execute("""
-        SELECT count(*)
-        FROM hourly_grid g JOIN evaluation_rows e USING (h3_cell, hour_utc)
-        WHERE e.role <> 'train' AND g.history_intensity_veh_h IS NOT NULL
-    """).fetchone()[0]
+def _key_mask(frame, keys):
+    frame_keys = pd.MultiIndex.from_frame(frame[["h3_cell", "hour_utc"]])
+    held_keys = pd.MultiIndex.from_frame(keys[["h3_cell", "hour_utc"]])
+    return frame_keys.isin(held_keys)
+
+
+def mask_held_out_history(state):
+    evaluation = state.evaluation_rows
+    held_out = evaluation.loc[evaluation["role"].ne("train"), ["h3_cell", "hour_utc"]]
+    mask = _key_mask(state.hourly, held_out)
+    state.hourly.loc[mask, HISTORY] = np.nan
+    exposed_labels = int(state.hourly.loc[mask, HISTORY].notna().sum())
     if exposed_labels:
         raise ValueError("Held-out targets remain in the feature history.")
 
 
-def model_rows(db, role, start_hour=None, end_hour=None):
-    columns = ", ".join(f"f.{column}" for column in FEATURES)
-    result = db.execute(f"""
-        SELECT f.{TARGET}, {columns}
-        FROM feature_grid f JOIN evaluation_rows e USING (h3_cell, hour_start_madrid)
-        WHERE e.role = ?
-            AND e.hour_utc >= coalesce(?::TIMESTAMPTZ, '-infinity'::TIMESTAMPTZ)
-            AND e.hour_utc < coalesce(?::TIMESTAMPTZ, 'infinity'::TIMESTAMPTZ)
-        ORDER BY e.row_id
-    """, [role, start_hour, end_hour]).fetchnumpy()
-    predictors = np.column_stack([
-        np.ma.asarray(result[name], dtype=np.float64).filled(np.nan) for name in FEATURES
-    ])
-    target = np.asarray(result[TARGET], dtype=np.float64)
+def model_rows(state, role, start_hour=None, end_hour=None):
+    selected = state.evaluation_rows.loc[
+        state.evaluation_rows["role"].eq(role),
+        ["h3_cell", "hour_start_madrid", "hour_utc", "row_id"],
+    ].copy()
+    if start_hour is not None:
+        selected = selected.loc[selected["hour_utc"].ge(pd.Timestamp(start_hour))]
+    if end_hour is not None:
+        selected = selected.loc[selected["hour_utc"].lt(pd.Timestamp(end_hour))]
+    merged = (
+        state.features
+        .merge(selected, on=["h3_cell", "hour_start_madrid"], how="inner")
+        .sort_values("row_id", kind="mergesort")
+        .reset_index(drop=True)
+    )
+    predictors = merged[list(FEATURES)].to_numpy(dtype=np.float64)
+    target = merged[TARGET].to_numpy(dtype=np.float64)
     if not target.size or not np.isfinite(target).all():
         raise ValueError(f"{role}: expected a nonempty set of measured targets.")
     return predictors, target
@@ -185,34 +226,37 @@ def ridge_pipeline(alpha):
     )
 
 
-def model_data(db, split):
-    stage2.build_features(db)
-    x_train, y_train = model_rows(db, "train")
+def model_data(state, split):
+    stage2.build_features(state)
+    x_train, y_train = model_rows(state, "train")
     if split == TRANSFER_WITH_HISTORY:
         # Restore test measurements only after materializing the masked training data.
-        db.execute("""
-            UPDATE hourly_grid g SET history_intensity_veh_h = g.traffic_intensity_veh_h
-            FROM evaluation_rows e
-            WHERE g.h3_cell = e.h3_cell AND g.hour_utc = e.hour_utc AND e.role = 'test'
-        """)
-        stage2.build_features(db)
-    x_test, y_test = model_rows(db, "test")
+        evaluation = state.evaluation_rows
+        test_rows = evaluation.loc[
+            evaluation["role"].eq("test"), ["h3_cell", "hour_utc"]
+        ]
+        mask = _key_mask(state.hourly, test_rows)
+        state.hourly.loc[mask, HISTORY] = state.hourly.loc[mask, TARGET]
+        stage2.build_features(state)
+    x_test, y_test = model_rows(state, "test")
     return x_train, y_train, x_test, y_test
 
 
-def evaluate(db, split):
-    x_train, y_train, x_test, y_test = model_data(db, split)
+def evaluate(state, split):
+    x_train, y_train, x_test, y_test = model_data(state, split)
     model = ridge_pipeline(RIDGE_ALPHA_BY_SPLIT[split])
     model.fit(x_train, y_train)
     estimates = model.predict(x_test)
 
     metadata = {}
-    for role, rows, cells, first, last in db.execute("""
-        SELECT role, count(*), count(DISTINCT h3_cell),
-            min(hour_start_madrid), max(hour_start_madrid)
-        FROM evaluation_rows GROUP BY role
-    """).fetchall():
-        metadata[role] = dict(rows=rows, cells=cells, first_hour=first, last_hour=last)
+    evaluation = state.evaluation_rows
+    for role, group in evaluation.groupby("role", sort=False):
+        metadata[role] = {
+            "rows": int(len(group)),
+            "cells": int(group["h3_cell"].nunique()),
+            "first_hour": group["hour_start_madrid"].min(),
+            "last_hour": group["hour_start_madrid"].max(),
+        }
     if len(y_train) != metadata["train"]["rows"] or len(y_test) != metadata["test"]["rows"]:
         raise ValueError(f"{split}: the split row counts changed during feature generation.")
 
@@ -241,29 +285,23 @@ def main():
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     scores, models = [], {}
-    with tempfile.TemporaryDirectory(prefix="madrid-stage3-") as scratch:
-        for split in SPLITS:
-            print(f"Evaluating {split}", flush=True)
-            with duckdb.connect(config={
-                "threads": min(os.cpu_count() or 1, 6),
-                "memory_limit": "2GB",
-                "temp_directory": str(Path(scratch) / split),
-            }) as db:
-                stage2.load_hourly_grid(db, PROCESSED_DIR / stage2.INPUT_FILENAME)
-                if split in SPATIAL_SPLITS:
-                    test_cells, buffer_cells = carabanchel_cells(db, REFERENCE_DIR / BOUNDARY_FILENAME)
-                else:
-                    test_cells, buffer_cells = [], []
-                assign_split(db, split, test_cells, buffer_cells)
-                result, model = evaluate(db, split)
-                scores.append(result)
-                models[split] = {
-                    "pipeline": model,
-                    "metrics": result,
-                    "test_cells": test_cells,
-                    "buffer_cells": buffer_cells,
-                }
-                print(json.dumps(result, ensure_ascii=False), flush=True)
+    for split in SPLITS:
+        print(f"Evaluating {split}", flush=True)
+        state = stage2.load_hourly_grid(PROCESSED_DIR / stage2.INPUT_FILENAME)
+        if split in SPATIAL_SPLITS:
+            test_cells, buffer_cells = carabanchel_cells(state, REFERENCE_DIR / BOUNDARY_FILENAME)
+        else:
+            test_cells, buffer_cells = [], []
+        assign_split(state, split, test_cells, buffer_cells)
+        result, model = evaluate(state, split)
+        scores.append(result)
+        models[split] = {
+            "pipeline": model,
+            "metrics": result,
+            "test_cells": test_cells,
+            "buffer_cells": buffer_cells,
+        }
+        print(json.dumps(result, ensure_ascii=False), flush=True)
 
     with tempfile.TemporaryDirectory(dir=METRICS_DIR, prefix="madrid-validation-") as output_dir:
         metrics_path = Path(output_dir) / METRICS_FILENAME

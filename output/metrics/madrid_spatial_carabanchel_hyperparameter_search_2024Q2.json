@@ -6,6 +6,9 @@
       "district_code": "02",
       "district": "Arganzuela",
       "cells": {
+        "validation": [
+          "88390ca355fffff"
+        ],
         "inner_buffer": [
           "88390ca301fffff",
           "88390ca303fffff",
@@ -20,9 +23,6 @@
           "88390ca357fffff",
           "88390ca35dfffff",
           "88390cb1a3fffff"
-        ],
-        "validation": [
-          "88390ca355fffff"
         ]
       },
       "train_rows": 543169,
@@ -57,6 +57,15 @@
       "district_code": "13",
       "district": "Puente de Vallecas",
       "cells": {
+        "validation": [
+          "88390ca045fffff",
+          "88390ca04dfffff",
+          "88390ca311fffff",
+          "88390ca313fffff",
+          "88390ca315fffff",
+          "88390ca317fffff",
+          "88390ca31bfffff"
+        ],
         "inner_buffer": [
           "88390ca009fffff",
           "88390ca041fffff",
@@ -81,15 +90,6 @@
           "88390ca33dfffff",
           "88390ca353fffff",
           "88390ca357fffff"
-        ],
-        "validation": [
-          "88390ca045fffff",
-          "88390ca04dfffff",
-          "88390ca311fffff",
-          "88390ca313fffff",
-          "88390ca315fffff",
-          "88390ca317fffff",
-          "88390ca31bfffff"
         ]
       },
       "train_rows": 508212,
@@ -104,66 +104,66 @@
             "alpha": 1.0
           },
           "fold_rmse_veh_h": [
-            167.40429409527212,
-            393.43528772229797,
-            137.57635591522705
+            167.40429409528008,
+            393.4352877223233,
+            137.57635591521966
           ],
-          "mean_validation_rmse_veh_h": 232.80531257759904
+          "mean_validation_rmse_veh_h": 232.80531257760768
         },
         {
           "parameters": {
             "alpha": 0.01
           },
           "fold_rmse_veh_h": [
-            167.40405252127206,
-            393.43380379808707,
-            137.57581656962955
+            167.40405252127943,
+            393.4338037981128,
+            137.57581656962253
           ],
-          "mean_validation_rmse_veh_h": 232.8045576296629
+          "mean_validation_rmse_veh_h": 232.80455762967162
         },
         {
           "parameters": {
             "alpha": 0.1
           },
           "fold_rmse_veh_h": [
-            167.40407449064142,
-            393.43393872667906,
-            137.57586560713997
+            167.40407449064915,
+            393.4339387267051,
+            137.57586560713267
           ],
-          "mean_validation_rmse_veh_h": 232.80462627482015
+          "mean_validation_rmse_veh_h": 232.80462627482896
         },
         {
           "parameters": {
             "alpha": 10.0
           },
           "fold_rmse_veh_h": [
-            167.40648126020236,
-            393.44874871791933,
-            137.58125230379883
+            167.40648126020977,
+            393.44874871794536,
+            137.5812523037918
           ],
-          "mean_validation_rmse_veh_h": 232.81216076064015
+          "mean_validation_rmse_veh_h": 232.812160760649
         },
         {
           "parameters": {
             "alpha": 100.0
           },
           "fold_rmse_veh_h": [
-            167.42748903710313,
-            393.5805313765928,
-            137.6295560449199
+            167.42748903711077,
+            393.5805313766188,
+            137.62955604491287
           ],
-          "mean_validation_rmse_veh_h": 232.87919215287192
+          "mean_validation_rmse_veh_h": 232.87919215288082
         },
         {
           "parameters": {
             "alpha": 1000.0
           },
           "fold_rmse_veh_h": [
-            167.5696215977463,
-            394.66930377329373,
-            138.05417290675948
+            167.5696215977528,
+            394.66930377331704,
+            138.05417290675345
           ],
-          "mean_validation_rmse_veh_h": 233.43103275926651
+          "mean_validation_rmse_veh_h": 233.43103275927444
         }
       ],
       "selected": {
@@ -171,11 +171,11 @@
           "alpha": 0.01
         },
         "fold_rmse_veh_h": [
-          167.40405252127206,
-          393.43380379808707,
-          137.57581656962955
+          167.40405252127943,
+          393.4338037981128,
+          137.57581656962253
         ],
-        "mean_validation_rmse_veh_h": 232.8045576296629
+        "mean_validation_rmse_veh_h": 232.80455762967162
       }
     },
     "catboost": {

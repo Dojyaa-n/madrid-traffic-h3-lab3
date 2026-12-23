@@ -8,13 +8,12 @@
 import csv
 import json
 from pathlib import Path
-import shutil
 import tempfile
 from datetime import datetime
 import zipfile
 
-import duckdb
 import h3
+import pandas as pd
 
 from build_madrid_h3_stage1 import H3_RESOLUTION, sensor_coordinates_for_month
 
@@ -32,49 +31,70 @@ PERIODS = (
 )
 
 
-def read_raw_month(db, scratch, sensor_ids, start, stop):
+def read_raw_month(sensor_ids, start, stop):
     archive_path = RAW_DIR / f"madrid_traffic_measurements_{start:%Y-%m}.zip"
+    sensor_ids = set(sensor_ids)
+    parts = []
     with zipfile.ZipFile(archive_path) as archive:
         members = [name for name in archive.namelist() if name.lower().endswith(".csv")]
         if len(members) != 1:
             raise ValueError(f"{archive_path.name}: expected exactly one CSV")
-        with archive.open(members[0]) as source, scratch.open("wb") as target:
-            shutil.copyfileobj(source, target, length=1024 * 1024)
-    placeholders = ", ".join("?" for _ in sensor_ids)
-    rows = db.execute(f"""
-        WITH sensor_intervals AS (
-            SELECT id AS sensor_id, fecha, avg(intensidad) AS interval_rate,
-                   count(*) AS source_rows, any_value(tipo_elem) AS tipo_elem
-            FROM read_csv(?, delim = ';', header = true, auto_detect = false,
-                columns = {{
-                    'id': 'INTEGER', 'fecha': 'TIMESTAMP', 'tipo_elem': 'VARCHAR',
-                    'intensidad': 'INTEGER', 'ocupacion': 'VARCHAR', 'carga': 'VARCHAR',
-                    'vmed': 'VARCHAR', 'error': 'VARCHAR', 'periodo_integracion': 'VARCHAR'
-                }}
-            )
-            WHERE error = 'N' AND intensidad >= 0
-              AND id IN ({placeholders})
-              AND fecha >= ? AND fecha < ?
-            GROUP BY id, fecha
-        ),
-        sensor_hours AS (
-            SELECT sensor_id, date_trunc('hour', fecha) AS hour_start,
-                   avg(interval_rate) AS sensor_rate, sum(source_rows) AS source_rows,
-                   any_value(tipo_elem) AS tipo_elem,
-                   min(fecha) FILTER (WHERE interval_rate > 0) AS first_positive_measurement
-            FROM sensor_intervals
-            GROUP BY sensor_id, hour_start
-        )
-        SELECT sensor_id, any_value(tipo_elem) AS tipo_elem,
-               sum(source_rows)::BIGINT AS valid_rows,
-               count(*) AS observed_hours,
-               avg(sensor_rate) AS mean_intensity_veh_h,
-               min(first_positive_measurement) AS first_positive_measurement
-        FROM sensor_hours
-        GROUP BY sensor_id
-        ORDER BY sensor_id
-    """, [str(scratch), *sorted(sensor_ids), start, stop]).fetchall()
-    scratch.unlink()
+        with archive.open(members[0]) as source:
+            for chunk in pd.read_csv(
+                source,
+                sep=";",
+                usecols=["id", "fecha", "tipo_elem", "intensidad", "error"],
+                dtype={"id": "int32", "intensidad": "float64",
+                       "tipo_elem": "string", "error": "string"},
+                parse_dates=["fecha"],
+                chunksize=1_000_000,
+            ):
+                mask = (
+                    chunk["error"].eq("N")
+                    & chunk["intensidad"].ge(0)
+                    & chunk["id"].isin(sensor_ids)
+                    & chunk["fecha"].ge(start)
+                    & chunk["fecha"].lt(stop)
+                )
+                if mask.any():
+                    parts.append(chunk.loc[mask, ["id", "fecha", "tipo_elem", "intensidad"]])
+    if not parts:
+        return []
+    valid = (
+        pd.concat(parts, ignore_index=True)
+        .rename(columns={"id": "sensor_id"})
+    )
+    intervals = (
+        valid.groupby(["sensor_id", "fecha"], sort=False, as_index=False)
+        .agg(interval_rate=("intensidad", "mean"),
+             source_rows=("intensidad", "size"),
+             tipo_elem=("tipo_elem", "first"))
+    )
+    intervals["hour_start"] = intervals["fecha"].dt.floor("h")
+    sensor_hours = (
+        intervals.groupby(["sensor_id", "hour_start"], sort=False, as_index=False)
+        .agg(sensor_rate=("interval_rate", "mean"),
+             source_rows=("source_rows", "sum"))
+    )
+    tipo_by_sensor = (
+        intervals.groupby("sensor_id", sort=False)["tipo_elem"].first()
+    )
+    positive = (
+        intervals.loc[intervals["interval_rate"].gt(0)]
+        .groupby("sensor_id")["fecha"].min()
+    )
+    rows = []
+    for sensor_id, group in sensor_hours.groupby("sensor_id", sort=True):
+        first_positive = positive.get(sensor_id)
+        rows.append((
+            int(sensor_id),
+            tipo_by_sensor.get(sensor_id),
+            int(group["source_rows"].sum()),
+            int(len(group)),
+            float(group["sensor_rate"].mean()),
+            None if first_positive is None or pd.isna(first_positive)
+            else first_positive.to_pydatetime(),
+        ))
     return rows
 
 
@@ -133,34 +153,27 @@ def error_summary():
 def main():
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     sensor_rows = []
-    with tempfile.TemporaryDirectory(prefix="madrid-moncloa-") as workdir:
-        scratch = Path(workdir) / "measurements.csv"
-        with duckdb.connect(config={
-            "threads": 6,
-            "memory_limit": "2GB",
-            "temp_directory": str(Path(workdir) / "duckdb"),
-        }) as db:
-            for period, start, stop in PERIODS:
-                coordinates, _ = sensor_coordinates_for_month(RAW_DIR, start.replace(day=1))
-                sensor_ids = {
-                    sensor_id for sensor_id, point in coordinates.items()
-                    if h3.latlng_to_cell(*point, H3_RESOLUTION) == CELL
-                }
-                if not sensor_ids:
-                    continue
-                month_rows = read_raw_month(db, scratch, sensor_ids, start, stop)
-                for sensor_id, tipo_elem, valid_rows, hours, mean, first_positive in month_rows:
-                    sensor_rows.append({
-                        "period": period,
-                        "sensor_id": int(sensor_id),
-                        "tipo_elem": tipo_elem,
-                        "observed_hours": int(hours),
-                        "valid_rows": int(valid_rows),
-                        "mean_intensity_veh_h": float(mean),
-                        "first_positive_measurement_madrid": (
-                            first_positive.isoformat() + "+02:00" if first_positive else None
-                        ),
-                    })
+    for period, start, stop in PERIODS:
+        coordinates, _ = sensor_coordinates_for_month(RAW_DIR, start.replace(day=1))
+        sensor_ids = {
+            sensor_id for sensor_id, point in coordinates.items()
+            if h3.latlng_to_cell(*point, H3_RESOLUTION) == CELL
+        }
+        if not sensor_ids:
+            continue
+        month_rows = read_raw_month(sensor_ids, start, stop)
+        for sensor_id, tipo_elem, valid_rows, hours, mean, first_positive in month_rows:
+            sensor_rows.append({
+                "period": period,
+                "sensor_id": int(sensor_id),
+                "tipo_elem": tipo_elem,
+                "observed_hours": int(hours),
+                "valid_rows": int(valid_rows),
+                "mean_intensity_veh_h": float(mean),
+                "first_positive_measurement_madrid": (
+                    first_positive.isoformat() + "+02:00" if first_positive else None
+                ),
+            })
     result = {
         "h3_cell": CELL,
         **cell_grid_summary(),

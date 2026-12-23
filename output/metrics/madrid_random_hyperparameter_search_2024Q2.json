@@ -17,54 +17,54 @@
             "alpha": 1.0
           },
           "fold_rmse_veh_h": [
-            145.09650653560718
+            145.09650653560846
           ],
-          "mean_validation_rmse_veh_h": 145.09650653560718
+          "mean_validation_rmse_veh_h": 145.09650653560846
         },
         {
           "parameters": {
             "alpha": 0.01
           },
           "fold_rmse_veh_h": [
-            145.09651549498673
+            145.096515494988
           ],
-          "mean_validation_rmse_veh_h": 145.09651549498673
+          "mean_validation_rmse_veh_h": 145.096515494988
         },
         {
           "parameters": {
             "alpha": 0.1
           },
           "fold_rmse_veh_h": [
-            145.09651467957923
+            145.0965146795805
           ],
-          "mean_validation_rmse_veh_h": 145.09651467957923
+          "mean_validation_rmse_veh_h": 145.0965146795805
         },
         {
           "parameters": {
             "alpha": 10.0
           },
           "fold_rmse_veh_h": [
-            145.0964261026123
+            145.09642610261358
           ],
-          "mean_validation_rmse_veh_h": 145.0964261026123
+          "mean_validation_rmse_veh_h": 145.09642610261358
         },
         {
           "parameters": {
             "alpha": 100.0
           },
           "fold_rmse_veh_h": [
-            145.09571897085647
+            145.09571897085775
           ],
-          "mean_validation_rmse_veh_h": 145.09571897085647
+          "mean_validation_rmse_veh_h": 145.09571897085775
         },
         {
           "parameters": {
             "alpha": 1000.0
           },
           "fold_rmse_veh_h": [
-            145.09573539604963
+            145.0957353960508
           ],
-          "mean_validation_rmse_veh_h": 145.09573539604963
+          "mean_validation_rmse_veh_h": 145.0957353960508
         }
       ],
       "selected": {
@@ -72,9 +72,9 @@
           "alpha": 100.0
         },
         "fold_rmse_veh_h": [
-          145.09571897085647
+          145.09571897085775
         ],
-        "mean_validation_rmse_veh_h": 145.09571897085647
+        "mean_validation_rmse_veh_h": 145.09571897085775
       }
     },
     "catboost": {

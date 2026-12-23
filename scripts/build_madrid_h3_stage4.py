@@ -18,7 +18,6 @@ import tempfile
 import zipfile
 
 from catboost import CatBoostRegressor, Pool
-import duckdb
 import h3
 import joblib
 import numpy as np
@@ -176,19 +175,21 @@ def cell_errors(split, test_cells, target, ridge, catboost, lag_previous, distri
     return results
 
 
-def evaluate_split(db, scratch, split, saved, districts):
-    s2.load_hourly_grid(db, PROCESSED_DIR / s2.INPUT_FILENAME)
+def evaluate_split(state, scratch, split, saved, districts):
     test_cells, buffer_cells = (
-        s3.carabanchel_cells(db, REFERENCE_DIR / s3.BOUNDARY_FILENAME)
+        s3.carabanchel_cells(state, REFERENCE_DIR / s3.BOUNDARY_FILENAME)
         if split in s3.SPATIAL_SPLITS else ([], [])
     )
     if test_cells != saved["test_cells"] or buffer_cells != saved["buffer_cells"]:
         raise ValueError(f"{split}: test or buffer cells differ from stage 3.")
-    s3.assign_split(db, split, test_cells, buffer_cells)
-    x_train, y_train, x_test, y_test = s3.model_data(db, split)
-    test_keys = np.array([cell for (cell,) in db.execute("""
-        SELECT h3_cell FROM evaluation_rows WHERE role = 'test' ORDER BY row_id
-    """).fetchall()])
+    s3.assign_split(state, split, test_cells, buffer_cells)
+    x_train, y_train, x_test, y_test = s3.model_data(state, split)
+    evaluation = state.evaluation_rows
+    test_keys = (
+        evaluation.loc[evaluation["role"].eq("test")]
+        .sort_values("row_id", kind="mergesort")["h3_cell"]
+        .to_numpy(dtype=str)
+    )
 
     reference = saved["metrics"]
     if len(test_keys) != len(y_test) or (len(y_train), len(y_test)) != (
@@ -255,13 +256,10 @@ def main():
         scratch = Path(workdir)
         for split in s3.SPLITS:
             print(f"Preparing {split}", flush=True)
-            with duckdb.connect(config={
-                "threads": THREADS, "memory_limit": "2GB",
-                "temp_directory": str(scratch / f"duckdb-{split}"),
-            }) as db:
-                measurements, importance, errors, model_path = evaluate_split(
-                    db, scratch, split, ridge_bundle["splits"][split], districts
-                )
+            state = s2.load_hourly_grid(PROCESSED_DIR / s2.INPUT_FILENAME)
+            measurements, importance, errors, model_path = evaluate_split(
+                state, scratch, split, ridge_bundle["splits"][split], districts
+            )
             all_metrics.extend(measurements)
             all_importance.extend(importance)
             all_errors.extend(errors)
